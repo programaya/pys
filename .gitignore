@@ -1,0 +1,27 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+*.sqlite3
+*.log
+
+# Paquetes y archivos temporales de compilación
+dist/
+build/
+*.spec
+
+# Datos locales, medios y secretos: no publicar proyectos de usuario
+*.sqlite3-*
+*.db
+*.db-*
+.env.*
+!.env.example
+*.wav
+*.mp3
+*.mp4
+*.mkv
+*.mov
+*.webm
+/core
+/core.[0-9]*
+.pytest_cache/

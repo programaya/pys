@@ -1,0 +1,45 @@
+# Historial
+
+## Sin publicar
+
+- Permite quitar intervalos de espera, con validación de locución y subtítulos y ajuste de tiempos al exportar.
+
+- Permite extender el último fotograma del recorte para acomodar la locución sin cortarla.
+
+- Agrega subtítulos generados desde la locución y vista previa textual; permite subtítulos permanentes con estilo y pantallas de introducción y cierre por proyecto.
+- Prepara una compilación experimental de Linux y habilita los procesos auxiliares en la aplicación empaquetada.
+
+- Añade perfiles de aplicaciones con logo y marca de agua opcional en el MP4; permite seleccionar posición, tamaño y opacidad y recuperar perfiles con proyectos.
+
+- Agrega copia diaria y manual de la base, recuperación no destructiva por proyecto y diagnóstico local; evita archivos parciales al fallar la extracción.
+
+- Agrega exportación MP4 H.264/AAC con recorte, locución, progreso real, cancelación y subtítulos seleccionables; verifica pistas y duración con FFprobe.
+
+- Agrega una primera vista de sincronización con recorte de vista previa, desplazamiento de locución y subtítulos manuales exportables a SRT/VTT.
+- Verifica la generación real de una muestra genérica de Edge TTS con la voz Elena.
+
+- Agrega importación y reproducción de locución, generación experimental mediante Edge TTS, caché de fragmentos, pausas, regeneración de escena y exportación de audio. Pendiente validar el proveedor real.
+
+- Corrige la apertura del menú contextual de ortografía y permite aplicar sugerencias con PySide6.
+
+- Agrega marcas editables de escenas y pausas, estimación de duración con pausas, corrector local es_AR y propuestas de mejora manual, Ollama u OpenAI con confirmación y revisión.
+
+- Corrige la incompatibilidad de faster-whisper 1.2.1 con PyAV 19 fijando PyAV 18.1.1 y agrega una prueba real de decodificación de audio.
+
+- Aísla la transcripción en un proceso cancelable y muestra actividad durante carga y descarga para evitar que la interfaz aparente quedar detenida en 0 %.
+
+- Añade edición y guardado de libreto y transcripción local en segundo plano mediante faster-whisper, con consentimiento de descarga. Pendiente de validación con un modelo real.
+
+- Corrige el guardado de importaciones al procesar los resultados en el hilo gráfico y muestra errores de guardado.
+
+- Detecta bibliotecas faltantes del plugin Qt xcb antes de iniciar y documenta la instalación de libxcb-cursor0 en Linux Mint.
+
+## 0.1.0 — 2026-12-08
+
+Base inicial de proyectos SQLite, inspección con FFprobe, reproducción Qt y extracción mediante FFmpeg. La fase 1 permanece incompleta; ver PENDIENTES.md y docs/PRUEBAS.md para el alcance comprobado.
+
+- Interfaz principal organizada en seis pestañas, con separación de audio opcional y herramientas integradas; actualización visual y protección de operaciones en curso al cambiar de etapa.
+
+- Música de fondo opcional en la exportación MP4, con volumen por proyecto y repetición automática de pistas cortas.
+
+- Instalación de usuario para Linux con acceso al menú, datos de producción separados y carpetas de materiales y resultados por proyecto. Se preparó la exclusión de archivos locales para Git.

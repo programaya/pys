@@ -1,0 +1,2 @@
+# Herramienta opcional de empaquetado; no se instala globalmente.
+pyinstaller>=6,<7

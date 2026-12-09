@@ -1,0 +1,152 @@
+"""Exportación real sobre medios sintéticos, sin modificar las fuentes."""
+import tempfile
+import unittest
+from pathlib import Path
+import subprocess
+from app.services.export.render import ExportCancelled, export, media_info
+
+
+class ExportTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.root = Path(self.tmp.name); self.video = self.root / 'video.mkv'; self.voice = self.root / 'voice.wav'; self.output = self.root / 'final.mp4'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:size=160x90:rate=10:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=500:duration=3', '-c:v', 'mpeg4', '-c:a', 'pcm_s16le', str(self.video)], check=True)
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=900:duration=0.8', str(self.voice)], check=True)
+        self.job = {'source': str(self.video), 'voice': str(self.voice), 'output': str(self.output), 'start': .2, 'end': 2.5, 'offset': .5, 'resolution': '1080', 'crf': 23, 'fps': 0, 'subtitles': True, 'cues': [{'start': '.5', 'end': '1.2', 'text': 'Hola'}]}
+    def tearDown(self): self.tmp.cleanup()
+    def test_export_tracks_duration_and_originals(self):
+        before_video = self.video.read_bytes(); before_voice = self.voice.read_bytes(); progress = []
+        result = export(self.job, progress.append, lambda: False)
+        info = media_info(self.output); types = [s['codec_type'] for s in info['streams']]
+        self.assertIn('video', types); self.assertIn('audio', types); self.assertIn('subtitle', types)
+        codecs = {stream['codec_type']: stream['codec_name'] for stream in info['streams']}
+        self.assertEqual(codecs['video'], 'h264'); self.assertEqual(codecs['audio'], 'aac'); self.assertEqual(codecs['subtitle'], 'mov_text')
+        self.assertAlmostEqual(result['duration'], 2.3, delta=.25); self.assertEqual((result['width'], result['height']), (160, 90)); self.assertEqual(progress[-1], 100)
+        self.assertEqual(before_video, self.video.read_bytes()); self.assertEqual(before_voice, self.voice.read_bytes())
+        with self.assertRaises(ValueError): export(self.job, lambda _: None, lambda: False)
+    def test_intro_outro_and_subtitle_timing(self):
+        """La introducción desplaza voz y subtítulos; el cierre suma duración."""
+        self.job['intro'] = {'text': 'Introducción segura: 100%', 'duration': 1}
+        self.job['outro'] = {'text': 'Gracias', 'duration': 1}
+        result = export(self.job, lambda _: None, lambda: False)
+        self.assertAlmostEqual(result['duration'], 4.3, delta=.3)
+        # El cierre debe ser una pantalla oscura, no fotogramas posteriores del video.
+        frame = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '3.7', '-i', str(self.output), '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+        self.assertLess(frame[2], 150, 'No se observó la pantalla de cierre en el cuadro final')
+        subs = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(self.output), '-map', '0:s:0', '-f', 'srt', '-'], capture_output=True, text=True, check=True).stdout
+        self.assertIn('00:00:01,300 --> 00:00:02,000', subs)
+        # Antes del inicio de la locución debe haber silencio, no la voz original.
+        import array
+        raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(self.output), '-map', '0:a:0', '-f', 's16le', '-ac', '1', '-ar', '8000', '-'], capture_output=True, check=True).stdout
+        samples = array.array('h'); samples.frombytes(raw)
+        self.assertLess(max(abs(x) for x in samples[:4000]), 100)
+        self.assertGreater(max(abs(x) for x in samples[12000:16000]), 300)
+
+    def test_permanent_subtitles_render_into_frames(self):
+        """Los subtítulos permanentes alteran la imagen y no agregan pista."""
+        self.job['subtitle_mode'] = 'burn'
+        export(self.job, lambda _: None, lambda: False)
+        info = media_info(self.output)
+        self.assertNotIn('subtitle', [stream['codec_type'] for stream in info['streams']])
+        frame = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '0.6', '-i', str(self.output), '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+        self.assertTrue(any(frame[i] > 100 and frame[i+1] > 100 for i in range(0, len(frame), 3)), 'No se observaron píxeles claros del subtítulo')
+
+    def test_background_music_loops_and_preserves_voice_and_subtitles(self):
+        """Una pista corta se repite, se mezcla con la voz y conserva subtítulos."""
+        import array
+        import math
+        music = self.root / 'music.wav'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=400:duration=0.35', str(music)], check=True)
+        original = music.read_bytes()
+        self.job.update(music=str(music), music_volume=20)
+        export(self.job, lambda _: None, lambda: False)
+        raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(self.output), '-map', '0:a:0', '-f', 's16le', '-ac', '1', '-ar', '8000', '-'], capture_output=True, check=True).stdout
+        samples = array.array('h'); samples.frombytes(raw)
+        def magnitude(start, frequency):
+            segment = samples[int(start * 8000):int((start + .2) * 8000)]
+            return abs(sum(value * complex(math.cos(2 * math.pi * frequency * i / 8000), -math.sin(2 * math.pi * frequency * i / 8000)) for i, value in enumerate(segment))) / len(segment)
+        self.assertGreater(magnitude(.05, 400), 100)
+        self.assertGreater(magnitude(.5, 900), 500)
+        self.assertGreater(magnitude(1.8, 400), 100)
+        self.assertIn('subtitle', [stream['codec_type'] for stream in media_info(self.output)['streams']])
+        self.assertEqual(music.read_bytes(), original)
+
+    def test_music_with_cut_and_watermark(self):
+        """La mezcla conserva los índices de entradas con cortes y marca de agua."""
+        music = self.root / 'music.wav'
+        logo = self.root / 'logo.bmp'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=400:duration=0.5', str(music)], check=True)
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:size=32x32', '-frames:v', '1', '-threads', '1', str(logo)], check=True)
+        self.job.update(music=str(music), music_volume=20, offset=1.2, cuts=[{'start': .3, 'end': .8}], cues=[{'start': 1.3, 'end': 1.8, 'text': 'Hola'}], watermark={'logo': str(logo), 'position': 'top_left', 'size': 20, 'opacity': 100})
+        result = export(self.job, lambda _: None, lambda: False)
+        self.assertAlmostEqual(result['duration'], 1.8, delta=.25)
+        self.assertIn('subtitle', [stream['codec_type'] for stream in media_info(self.output)['streams']])
+
+    def test_missing_background_music_is_rejected(self):
+        self.job['music'] = str(self.root / 'missing.wav')
+        with self.assertRaisesRegex(ValueError, 'música de fondo'): export(self.job, lambda _: None, lambda: False)
+        self.assertFalse(self.output.exists())
+
+    def test_cancel_during_ffmpeg_discards_temporary(self):
+        cancelled = [False]
+        def report(value): cancelled[0] = True
+        with self.assertRaises(ExportCancelled): export(self.job, report, lambda: cancelled[0])
+        self.assertFalse(self.output.exists())
+        self.assertEqual(list(self.root.glob('.programaya-export-*.mp4')), [])
+
+    def test_remove_wait_and_shift_voice_and_subtitles(self):
+        """Elimina espera anterior a la voz y desplaza los tiempos juntos."""
+        self.job['offset'] = 1.2; self.job['cuts'] = [{'start': '.3', 'end': '.8'}]
+        self.job['cues'] = [{'start': '1.3', 'end': '1.8', 'text': 'Hola'}]
+        result = export(self.job, lambda _: None, lambda: False)
+        self.assertAlmostEqual(result['duration'], 1.8, delta=.25)
+        subs = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(self.output), '-map', '0:s:0', '-f', 'srt', '-'], capture_output=True, text=True, check=True).stdout
+        self.assertIn('00:00:00,600 --> 00:00:01,100', subs)
+        import array
+        raw = subprocess.run(['ffmpeg','-v','error','-i',str(self.output),'-map','0:a:0','-f','s16le','-ac','1','-ar','8000','-'], capture_output=True, check=True).stdout
+        samples = array.array('h'); samples.frombytes(raw)
+        self.assertLess(max(abs(x) for x in samples[:2500]), 100)
+        self.assertGreater(max(abs(x) for x in samples[5000:8000]), 300)
+
+    def test_cut_removes_correct_video_interval(self):
+        """Los cuadros conservados corresponden al video original tras el corte."""
+        changing = self.root / 'changing-cut.mkv'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:size=160x90:rate=10:duration=3', '-vf', "drawbox=color=red:t=fill:enable='gte(t,1)'", '-c:v', 'mpeg4', str(changing)], check=True)
+        self.job['source'] = str(changing); self.job['offset'] = 1.2; self.job['cuts'] = [{'start': .3, 'end': .8}]; self.job['subtitles'] = False
+        export(self.job, lambda _: None, lambda: False)
+        def first_pixel(at):
+            frame = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(at), '-i', str(self.output), '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+            return frame[0], frame[2]
+        red, blue = first_pixel(.2); self.assertGreater(blue, red + 100)
+        red, blue = first_pixel(.5); self.assertGreater(red, blue + 100)
+
+    def test_cuts_never_cross_narration_or_caption(self):
+        self.job['cuts'] = [{'start': '.6', 'end': '.8'}]
+        with self.assertRaisesRegex(ValueError, 'atraviesa la locución'): export(self.job, lambda _: None, lambda: False)
+        self.job['cuts'] = [{'start': '1.5', 'end': '1.7'}]
+        self.job['cues'] = [{'start': '1.4', 'end': '1.8', 'text': 'texto'}]
+        with self.assertRaisesRegex(ValueError, 'atraviesa un subtítulo'): export(self.job, lambda _: None, lambda: False)
+        self.assertFalse(self.output.exists())
+
+    def test_cut_start_single_remaining_part(self):
+        self.job['offset'] = 1.2; self.job['cuts'] = [{'start': '.2', 'end': '.7'}]; self.job['subtitles'] = False
+        result = export(self.job, lambda _: None, lambda: False)
+        self.assertAlmostEqual(result['duration'], 1.8, delta=.25)
+
+    def test_extend_last_frame_to_fit_narration(self):
+        """Se extiende la imagen final para conservar la voz completa."""
+        changing = self.root / 'changing.mkv'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:size=160x90:rate=10:duration=3', '-vf', "drawbox=color=red:t=fill:enable='gte(t,1)'", '-c:v', 'mpeg4', str(changing)], check=True)
+        self.job['source'] = str(changing); self.job['start'] = .2; self.job['end'] = .9; self.job['offset'] = .5
+        self.job['extend_last_frame'] = True; self.job['subtitles'] = False
+        result = export(self.job, lambda _: None, lambda: False)
+        self.assertAlmostEqual(result['duration'], 1.1, delta=.2)
+        frame = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '0.9', '-i', str(self.output), '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+        self.assertGreater(frame[2], frame[0] + 100, 'La imagen extendida no conservó el último fotograma del recorte')
+
+    def test_reject_voice_cut_and_cancel(self):
+        self.job['offset'] = 2.2
+        with self.assertRaisesRegex(ValueError, 'no entra completa'): export(self.job, lambda _: None, lambda: False)
+        self.assertFalse(self.output.exists())
+        self.job['offset'] = .5
+        with self.assertRaises(ExportCancelled): export(self.job, lambda _: None, lambda: True)
+        self.assertFalse(self.output.exists())
