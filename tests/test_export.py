@@ -41,6 +41,70 @@ class ExportTest(unittest.TestCase):
         self.assertLess(max(abs(x) for x in samples[:4000]), 100)
         self.assertGreater(max(abs(x) for x in samples[12000:16000]), 300)
 
+    def test_card_image_and_video_sequence(self):
+        """Imagen y video se muestran en orden y conservan el material original."""
+        image = self.root / 'image.bmp'; clip = self.root / 'clip.mkv'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:size=160x90', '-frames:v', '1', '-threads', '1', str(image)], check=True)
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=green:size=160x90:rate=10:duration=1', '-c:v', 'mpeg4', str(clip)], check=True)
+        original = image.read_bytes(), clip.read_bytes()
+        self.job.update(intro={'text': '', 'duration': 1, 'image': str(image), 'video': str(clip)}, outro={'text': '', 'duration': 1, 'image': str(image)})
+        result = export(self.job, lambda _: None, lambda: False)
+        self.assertAlmostEqual(result['duration'], 5.3, delta=.3)
+        def pixel(at):
+            frame = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(at), '-i', str(self.output), '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+            return frame[:3]
+        self.assertGreater(pixel(.5)[0], 180)
+        self.assertGreater(pixel(1.5)[1], 80)
+        self.assertGreater(pixel(4.7)[0], 180)
+        self.assertEqual(original, (image.read_bytes(), clip.read_bytes()))
+
+    def test_outro_image_after_extended_frame(self):
+        """El cierre debe aparecer después de extender el último fotograma."""
+        image = self.root / 'outro.bmp'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:size=80x160', '-frames:v', '1', '-threads', '1', str(image)], check=True)
+        self.job.update(end=.9, offset=.5, extend_last_frame=True, subtitle_mode='none', outro={'text': '', 'duration': 1, 'image': str(image)})
+        result = export(self.job, lambda _: None, lambda: False)
+        self.assertAlmostEqual(result['duration'], 2.1, delta=.25)
+        frame = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '1.6', '-i', str(self.output), '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+        center = (45 * 160 + 80) * 3
+        self.assertGreater(frame[center], 180); self.assertLess(frame[center + 2], 80)
+
+    def test_outro_after_extension_with_cut_and_music(self):
+        """El cierre sigue visible con recorte interno y música de fondo."""
+        image = self.root / 'outro.bmp'; music = self.root / 'music.wav'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:size=160x90', '-frames:v', '1', '-threads', '1', str(image)], check=True)
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=0.5', str(music)], check=True)
+        self.job.update(end=1.3, offset=.9, cuts=[{'start': .3, 'end': .5}], extend_last_frame=True, subtitle_mode='none', music=str(music), outro={'text': '', 'duration': 1, 'image': str(image)})
+        result = export(self.job, lambda _: None, lambda: False)
+        frame = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(result['duration'] - .5), '-i', str(self.output), '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+        self.assertGreater(frame[0], 180); self.assertLess(frame[2], 80)
+
+    def test_card_media_with_music_cuts_and_watermark(self):
+        image = self.root / 'image.bmp'; music = self.root / 'music.wav'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:size=32x32', '-frames:v', '1', '-threads', '1', str(image)], check=True)
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=0.5', str(music)], check=True)
+        self.job.update(intro={'text': 'Inicio', 'duration': 1, 'image': str(image)}, music=str(music), offset=1.2, cuts=[{'start': .3, 'end': .8}], cues=[{'start': 1.3, 'end': 1.8, 'text': 'Hola'}], watermark={'logo': str(image), 'position': 'top_left', 'size': 20, 'opacity': 100})
+        result = export(self.job, lambda _: None, lambda: False)
+        self.assertAlmostEqual(result['duration'], 2.8, delta=.3)
+        self.assertIn('subtitle', [stream['codec_type'] for stream in media_info(self.output)['streams']])
+
+    def test_title_is_visible_only_at_start_of_video_after_intro(self):
+        """El título se dibuja sobre el video, sin extender su duración."""
+        self.job.update(subtitle_mode='none', intro={'text': 'Inicio', 'duration': 1},
+                        title={'text': 'TÍTULO 100%', 'duration': 1, 'color': 'yellow'})
+        result = export(self.job, lambda _: None, lambda: False)
+        self.assertAlmostEqual(result['duration'], 3.3, delta=.3)
+        def yellow_pixels(at):
+            frame = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(at), '-i', str(self.output), '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+            return sum(frame[i] > 130 and frame[i+1] > 130 and frame[i+2] < 100 for i in range(0, len(frame), 3))
+        self.assertGreater(yellow_pixels(1.3), 5)
+        self.assertEqual(yellow_pixels(2.3), 0)
+
+    def test_invalid_title_is_rejected(self):
+        self.job['title'] = {'text': 'Título', 'duration': float('nan'), 'color': 'white'}
+        with self.assertRaisesRegex(ValueError, 'título'): export(self.job, lambda _: None, lambda: False)
+        self.assertFalse(self.output.exists())
+
     def test_permanent_subtitles_render_into_frames(self):
         """Los subtítulos permanentes alteran la imagen y no agregan pista."""
         self.job['subtitle_mode'] = 'burn'

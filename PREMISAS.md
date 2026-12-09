@@ -40,3 +40,11 @@
 - La música de fondo es opcional, se mezcla con la locución desde el inicio del video final y se repite hasta completarlo. La ruta externa y el volumen se conservan por proyecto; la vista previa no incluye la mezcla.
 
 - La instalación de producción usa directorios configurados mediante `PROGRAMAYA_DATA_DIR` y `PROGRAMAYA_PROJECTS_DIR`; desarrollo conserva su ubicación habitual. Las carpetas de proyecto se identifican por ID estable y los medios importados se referencian, sin copiarse automáticamente.
+
+- El título inicial se superpone a la imagen del video después de la introducción opcional; no extiende su duración y termina al finalizar el contenido si se solicitó más tiempo.
+
+- Las marcas de la vista previa usan posiciones del video original y modifican los mismos tiempos editables de recorte e intervalos; no alteran el archivo original.
+
+- Introducción y cierre admiten texto opcional, imagen y video; la imagen precede al video, cuya duración completa se agrega. El audio de estos clips no se incorpora y los archivos externos deben permanecer accesibles.
+
+- Seleccionar un archivo de introducción o cierre activa su pantalla; desactivar la casilla permite excluirla sin borrar la selección.

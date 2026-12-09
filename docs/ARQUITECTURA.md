@@ -25,3 +25,13 @@ La ventana principal integra los editores existentes como etapas dentro de pesta
 La exportación puede recibir una ruta externa de música y su volumen; FFmpeg repite la pista y la mezcla con la locución retrasada, sin alterar los originales. Los ajustes se guardan en la presentación del proyecto.
 
 El lanzador de producción configura un directorio de datos y otro de proyectos independientes mediante variables de entorno heredadas por los procesos auxiliares. Cada ID tiene subcarpetas para materiales, audio, subtítulos y videos terminados; la base mantiene referencias externas como antes. El instalador rehúsa reemplazar instalaciones y accesos existentes.
+
+El título inicial se valida en el trabajador de exportación y se dibuja sobre el contenido mediante drawtext y un archivo temporal UTF-8, antes de agregar las pantallas. Sus ajustes se guardan en la presentación del proyecto.
+
+La barra de vista previa representa las marcas de recorte e intervalos a partir de los controles existentes; los botones fijan tiempos usando la posición del reproductor y no crean un formato adicional de persistencia.
+
+Las pantallas opcionales admiten una imagen de duración configurada y un video completo consecutivo. El proceso de exportación inspecciona los archivos externos, compone sus imágenes sobre las pantallas y desplaza locución y subtítulos según la duración resultante; no utiliza el audio de los clips.
+
+La selección de un archivo de pantalla activa su casilla en la interfaz, evitando que una selección quede excluida silenciosamente.
+
+Al abrir una configuración anterior sin versión de activación, una imagen o video guardado activa la pantalla correspondiente. Las configuraciones nuevas conservan la desactivación explícita.

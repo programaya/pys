@@ -4,6 +4,8 @@ import json
 import sys
 from pathlib import Path
 from PySide6.QtCore import QProcess, QTimer, Qt, QUrl, Slot
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QStyle, QStyleOptionSlider
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton, QSlider, QTableWidget, QTableWidgetItem, QVBoxLayout)
@@ -11,6 +13,36 @@ from app.services.synchronization.timeline import export_subtitles, validate_cli
 from app.services.tts.core import script_hash
 from app.utils.workers import worker_command
 from app.store import Store, project_dir
+
+
+class MarkerSlider(QSlider):
+    """Barra de posición con marcas de recorte e intervalos del original."""
+    def __init__(self, parent=None):
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self.markers: list[tuple[int, str]] = []
+        self.setMinimumHeight(28)
+
+    def set_markers(self, markers: list[tuple[int, str]]) -> None:
+        """Actualiza las marcas expresadas en milisegundos."""
+        self.markers = markers
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        option = QStyleOptionSlider()
+        self.initStyleOption(option)
+        groove = self.style().subControlRect(QStyle.ComplexControl.CC_Slider, option, QStyle.SubControl.SC_SliderGroove, self)
+        handle = self.style().subControlRect(QStyle.ComplexControl.CC_Slider, option, QStyle.SubControl.SC_SliderHandle, self)
+        span = max(0, groove.width() - handle.width())
+        painter = QPainter(self)
+        for value, kind in self.markers:
+            if not self.minimum() <= value <= self.maximum():
+                continue
+            x = groove.x() + handle.width() // 2 + QStyle.sliderPositionFromValue(self.minimum(), self.maximum(), value, span, option.upsideDown)
+            painter.setPen(QColor('#168345' if kind == 'start' else '#d13b35' if kind == 'end' else '#e49200'))
+            painter.drawLine(x, 1, x, 8)
+            painter.drawLine(x + 1, 1, x + 1, 8)
+        painter.end()
 
 
 class TimelineDialog(QDialog):
@@ -38,8 +70,12 @@ class TimelineDialog(QDialog):
         if narration_path and Path(narration_path).is_file(): self.voice.setSource(QUrl.fromLocalFile(narration_path))
         transport = QHBoxLayout(); layout.addLayout(transport)
         play = QPushButton('Reproducir / pausar'); play.clicked.connect(self.toggle); transport.addWidget(play)
-        self.seek = QSlider(Qt.Orientation.Horizontal); self.seek.setRange(0, int(self.duration * 1000)); self.seek.sliderMoved.connect(self.seek_to); transport.addWidget(self.seek, 1)
+        self.seek = MarkerSlider(); self.seek.setRange(0, int(self.duration * 1000)); self.seek.sliderMoved.connect(self.seek_to); transport.addWidget(self.seek, 1)
         self.clock = QLabel('0,00 s'); transport.addWidget(self.clock)
+        marks = QHBoxLayout(); layout.addLayout(marks)
+        for title, action in [('Fijar inicio aquí', self.mark_start), ('Fijar fin aquí', self.mark_end), ('Inicio de corte aquí', self.mark_cut_start), ('Fin de corte aquí', self.mark_cut_end)]:
+            button = QPushButton(title); button.clicked.connect(action); marks.addWidget(button)
+        legend = QLabel('Marcas: verde = inicio · rojo = fin · naranja = intervalos a quitar. Mové el cursor y fijá cada marca.'); legend.setWordWrap(True); layout.addWidget(legend)
         self.player.positionChanged.connect(self.position_changed)
         fields = QFormLayout(); layout.addLayout(fields)
         self.start = self.make_time(self.data.get('start', 0)); self.end = self.make_time(self.data.get('end', self.duration)); self.offset = self.make_time(self.data.get('offset', 0))
@@ -66,7 +102,7 @@ class TimelineDialog(QDialog):
         self.state = QLabel(''); layout.addWidget(self.state)
         self.save_timer = QTimer(self); self.save_timer.setSingleShot(True); self.save_timer.setInterval(400); self.save_timer.timeout.connect(self.save)
         for control in (self.start, self.end, self.offset): control.valueChanged.connect(self.changed)
-        self.table.itemChanged.connect(self.changed); self.cuts.itemChanged.connect(self.changed); self.loading = False; self.update_comparison()
+        self.table.itemChanged.connect(self.changed); self.cuts.itemChanged.connect(self.changed); self.loading = False; self.update_comparison(); self.update_markers()
         self.sync_timer = QTimer(self); self.sync_timer.setInterval(100); self.sync_timer.timeout.connect(self.sync_audio); self.sync_timer.start()
 
     def make_time(self, value):
@@ -81,6 +117,41 @@ class TimelineDialog(QDialog):
     def cut_values(self):
         """Conserva texto incompleto para permitir continuar la edición."""
         return [{key: self.cuts.item(i, col).text() if self.cuts.item(i, col) else '' for col, key in enumerate(('start', 'end'))} for i in range(self.cuts.rowCount())]
+    def mark_start(self) -> None:
+        """Fija el inicio del recorte en la posición de la vista previa."""
+        self.start.setValue(self.player.position() / 1000)
+
+    def mark_end(self) -> None:
+        """Fija el fin del recorte en la posición de la vista previa."""
+        self.end.setValue(self.player.position() / 1000)
+
+    def mark_cut_start(self) -> None:
+        """Agrega un intervalo con inicio en la posición actual."""
+        self.add_cut()
+        self.cuts.selectRow(self.cuts.rowCount() - 1)
+
+    def mark_cut_end(self) -> None:
+        """Completa el intervalo seleccionado con la posición actual."""
+        row = self.cuts.currentRow()
+        if row < 0:
+            self.state.setText('Seleccioná un intervalo o marcá primero su inicio.')
+            return
+        self.cuts.setItem(row, 1, QTableWidgetItem(f'{self.player.position()/1000:.2f}'))
+        self.changed()
+
+    def update_markers(self) -> None:
+        """Refleja en la barra los valores válidos, incluso intervalos incompletos."""
+        markers = [(round(self.start.value() * 1000), 'start'), (round(self.end.value() * 1000), 'end')]
+        for cut in self.cut_values():
+            for value in cut.values():
+                try:
+                    number = float(value)
+                    if 0 <= number <= self.duration:
+                        markers.append((round(number * 1000), 'cut'))
+                except (ValueError, TypeError, OverflowError):
+                    pass
+        self.seek.set_markers(markers)
+
     def add_cut(self): self.append_cut(f'{self.player.position()/1000:.2f}', ''); self.changed()
     def remove_cut(self):
         index = self.cuts.currentRow()
@@ -89,7 +160,7 @@ class TimelineDialog(QDialog):
         """Devuelve campos como cadenas para preservar ediciones incompletas."""
         return [{key: self.table.item(i, col).text() if self.table.item(i, col) else '' for col, key in enumerate(('start', 'end', 'text'))} for i in range(self.table.rowCount())]
     def changed(self, *args):
-        if not self.loading: self.save_timer.start(); self.update_comparison(); self.update_caption(self.player.position())
+        if not self.loading: self.save_timer.start(); self.update_comparison(); self.update_caption(self.player.position()); self.update_markers()
     def save(self):
         """Persiste valores editados, incluso subtítulos incompletos."""
         try:

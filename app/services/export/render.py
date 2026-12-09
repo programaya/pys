@@ -94,9 +94,37 @@ def build_job(job: dict, video: dict, audio: dict) -> dict:
             text = value.get('text', '')
             try: card_duration = float(value.get('duration', 0))
             except (ValueError, TypeError): raise ValueError('Duración de pantalla inválida.') from None
-            if not isinstance(text, str) or not text.strip() or len(text) > 120 or '\x00' in text or not math.isfinite(card_duration) or not .5 <= card_duration <= 10:
-                raise ValueError('Cada pantalla necesita texto de hasta 120 caracteres y duración entre 0,5 y 10 segundos.')
-            cards[key] = {'text': text.strip(), 'duration': card_duration}
+            image, clip = value.get('image', ''), value.get('video', '')
+            if not isinstance(image, str) or not isinstance(clip, str): raise ValueError('Ruta de pantalla inválida.')
+            if not isinstance(text, str) or len(text) > 120 or '\x00' in text or not math.isfinite(card_duration) or not .5 <= card_duration <= 10:
+                raise ValueError('Cada pantalla admite texto de hasta 120 caracteres y duración de imagen entre 0,5 y 10 segundos.')
+            if not text.strip() and not image and not clip: raise ValueError('La pantalla necesita texto, imagen o video.')
+            segments = []
+            for kind, path in (('image', image), ('video', clip)):
+                if not path: continue
+                media_path = Path(path)
+                if not media_path.is_file(): raise ValueError('No se encuentra la imagen o video de la pantalla.')
+                if output.resolve() == media_path.resolve(): raise ValueError('El destino coincide con un archivo de pantalla.')
+                try: info = media_info(media_path)
+                except (subprocess.CalledProcessError, ValueError, OSError): raise ValueError('No se pudo leer la imagen o video de la pantalla.') from None
+                if not any(stream.get('codec_type') == 'video' for stream in info.get('streams', [])): raise ValueError('El archivo de pantalla no contiene imagen o video.')
+                if kind == 'video':
+                    try: length = float(info['format']['duration'])
+                    except (KeyError, ValueError, TypeError): raise ValueError('No se pudo determinar la duración del video de pantalla.') from None
+                    if not math.isfinite(length) or length <= 0: raise ValueError('Duración de video de pantalla inválida.')
+                else: length = card_duration
+                segments.append({'kind': kind, 'path': str(media_path.resolve()), 'duration': length})
+            cards[key] = {'text': text.strip(), 'duration': sum(x['duration'] for x in segments) if segments else card_duration, 'segments': segments}
+    title = job.get('title')
+    if title is not None:
+        if not isinstance(title, dict): raise ValueError('Configuración del título inválida.')
+        title_text = title.get('text', '')
+        try: title_duration = float(title.get('duration', 0))
+        except (ValueError, TypeError): raise ValueError('Duración del título inválida.') from None
+        if (not isinstance(title_text, str) or not title_text.strip() or len(title_text) > 120 or '\x00' in title_text
+                or title.get('color') not in ('white', 'yellow', 'red', 'blue', 'black')
+                or not math.isfinite(title_duration) or not .5 <= title_duration <= 300):
+            raise ValueError('El título necesita texto de hasta 120 caracteres, color válido y duración entre 0,5 y 300 segundos.')
     intro_duration = cards.get('intro', {}).get('duration', 0)
     outro_duration = cards.get('outro', {}).get('duration', 0)
     keep = []
@@ -157,12 +185,24 @@ def export(job: dict, progress: Callable[[float], None], cancelled: Callable[[],
             if plan['extension']:
                 filters += f",tpad=stop_mode=clone:stop_duration={plan['extension']}"
             filters += burn_filter
+            if job.get('title'):
+                title = job['title']
+                (Path(temp) / 'title.txt').write_text(textwrap.fill(title['text'].strip(), width=32), encoding='utf-8')
+                box_color = 'white@0.7' if title['color'] == 'black' else 'black@0.5'
+                filters += (f",drawtext=textfile=title.txt:expansion=none:fontcolor={title['color']}:"
+                            f"fontsize='min(h/12,56)':x=(w-text_w)/2:y=h*0.1:"
+                            f"box=1:boxcolor={box_color}:boxborderw=5:enable='lt(t,{float(title['duration'])})'")
             if plan['cards']:
                 filters += f",tpad=start_mode=add:start_duration={plan['intro_duration']}:stop_mode=add:stop_duration={plan['outro_duration']}:color=0x1B2B46"
-                for key, card in plan['cards'].items():
-                    (Path(temp) / f'{key}.txt').write_text(textwrap.fill(card['text'], width=32), encoding='utf-8')
-                    condition = f"lt(t,{plan['intro_duration']})" if key == 'intro' else f"gte(t,{plan['intro_duration']+plan['duration']})"
-                    filters += f",drawtext=textfile={key}.txt:expansion=none:fontcolor=white:fontsize='min(h/12,56)':x=(w-text_w)/2:y=(h-text_h)/2:enable='{condition}'"
+            card_inputs = []
+            next_index = music_index + int(bool(music))
+            for key, card in plan['cards'].items():
+                start_at = 0 if key == 'intro' else plan['intro_duration'] + plan['duration']
+                for segment in card['segments']:
+                    if segment['kind'] == 'image': command += ['-loop', '1', '-i', segment['path']]
+                    else: command += ['-i', segment['path']]
+                    card_inputs.append((next_index, start_at, segment['duration']))
+                    next_index += 1; start_at += segment['duration']
             watermark = job.get('watermark')
             prefix = ''
             video_input = '[0:v]'
@@ -174,24 +214,34 @@ def export(job: dict, progress: Callable[[float], None], cancelled: Callable[[],
                     prefix += f'[cutin{i}]trim=start={a}:end={b},setpts=PTS-STARTPTS[part{i}];'
                 prefix += ''.join(f'[part{i}]' for i in range(count)) + f'concat=n={count}:v=1:a=0[cutvideo];'
                 video_input = '[cutvideo]'
+            graph = prefix + f'{video_input}{filters}[base0];'
+            current = 'base0'
+            for i, (index, start_at, length) in enumerate(card_inputs):
+                graph += (f"[{index}:v]setpts=PTS-STARTPTS,trim=duration={length},setpts=PTS+{start_at}/TB[asset{i}];"
+                          f"[asset{i}][{current}]scale2ref=w=main_w:h=main_h:force_original_aspect_ratio=decrease[scaledasset{i}][ref{i}];"
+                          f"[scaledasset{i}]pad=width=ceil(iw/2)*2:height=ceil(ih/2)*2[assetpad{i}];"
+                          f"[ref{i}][assetpad{i}]overlay=x=(W-w)/2:y=(H-h)/2:eof_action=pass:repeatlast=0:enable='gte(t,{start_at})*lt(t,{start_at + length})'[base{i+1}];")
+                current = f'base{i+1}'
+            for key, card in plan['cards'].items():
+                if not card['text']: continue
+                (Path(temp) / f'{key}.txt').write_text(textwrap.fill(card['text'], width=32), encoding='utf-8')
+                condition = f"lt(t,{plan['intro_duration']})" if key == 'intro' else f"gte(t,{plan['intro_duration']+plan['duration']})"
+                graph += f"[{current}]drawtext=textfile={key}.txt:expansion=none:fontcolor=white:fontsize='min(h/12,56)':x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=black@0.5:enable='{condition}'[text{key}];"
+                current = f'text{key}'
             if watermark:
-                logo_index = music_index + int(bool(music))
+                logo_index = next_index
                 command += ['-loop', '1', '-i', str(Path(watermark['logo']).resolve())]
                 fraction = int(watermark['size']) / 100
                 opacity = int(watermark['opacity']) / 100
                 position = watermark['position']
                 x = '10' if position.endswith('left') else 'W-w-10'
                 y = '10' if position.startswith('top') else 'H-h-10'
-                graph = (prefix + f"{video_input}{filters}[scaled];"
-                         f"[{logo_index}:v][scaled]scale2ref=w='min(min(main_w,iw*{fraction}),ih*0.4*mdar)':h=ow/mdar[wm][video];"
-                         f"[wm]format=rgba,colorchannelmixer=aa={opacity}[alpha];"
-                         f"[video][alpha]overlay=x={x}:y={y}:shortest=1[vout]")
-                command += ['-filter_complex_threads', '1', '-filter_complex', graph, '-map', '[vout]']
-            elif plan['has_cuts']:
-                graph = prefix + f'{video_input}{filters}[vout]'
-                command += ['-filter_complex_threads', '1', '-filter_complex', graph, '-map', '[vout]']
+                graph += (f"[{logo_index}:v][{current}]scale2ref=w='min(min(main_w,iw*{fraction}),ih*0.4*mdar)':h=ow/mdar[wm][video];"
+                          f"[wm]format=rgba,colorchannelmixer=aa={opacity}[alpha];"
+                          f"[video][alpha]overlay=x={x}:y={y}:shortest=1[vout]")
             else:
-                command += ['-map', '0:v:0', '-vf', filters]
+                graph += f'[{current}]null[vout]'
+            command += ['-filter_complex_threads', '1', '-filter_complex', graph, '-map', '[vout]']
             if music:
                 audio_graph = (f"[1:a:0]adelay={plan['delay_ms']}:all=1,apad[voice];"
                                f"[{music_index}:a:0]volume={volume / 100}[music];"

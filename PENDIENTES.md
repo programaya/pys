@@ -26,7 +26,7 @@
 
 ## Fase 4 por completar
 
-- Validar la vista previa audiovisual en una sesión gráfica real, incluida la precisión de sincronización y el manejo de diferentes códecs.
+- Validar la vista previa audiovisual y las nuevas marcas de corte en una sesión gráfica real, incluida la precisión de sincronización y el manejo de diferentes códecs.
 - Congelar fotogramas en posiciones arbitrarias, cambiar velocidad, ajustes por escena y visualización de pistas. Ya pueden quitarse intervalos de espera que no atraviesen la locución ni subtítulos incluidos; también puede extenderse el último fotograma para que entre la voz.
 - Mejorar la alineación palabra por palabra del libreto definitivo con la locución y validar los subtítulos en videos reales. Actualmente se transcribe la locución localmente, se muestra el texto activo debajo de la vista previa y se ajustan los tiempos al exportar.
 - Ampliar el editor de estilos e incorporar gráficos, zoom y elementos de identidad visual. Los subtítulos permanentes ya permiten elegir tipografía, tamaño, color, fondo y posición.
@@ -36,7 +36,7 @@
 - Ampliar perfiles con colores, voz, pronunciaciones, subtítulos y exportación; agregar plantillas reutilizables y contacto. Ya se permite usar logo y marca de agua, y configurar pantallas de introducción y cierre por proyecto.
 - Validar marca de agua con logos reales, transparencias y diferentes resoluciones en el entorno del usuario.
 - Validar subtítulos permanentes y estilos con videos, idiomas y resoluciones reales; también están disponibles como pista seleccionable.
-- Validar el MP4 y la sincronización con grabaciones reales y distintos reproductores. Mejorar diagnóstico, gestión de espacio y recuperación ante interrupciones abruptas.
+- Validar con los archivos reales del usuario la recuperación de la imagen de cierre y la extensión del último fotograma. Las pruebas sintéticas con extensión, cortes y música muestran el cierre. Validar el MP4 y la sincronización con distintos reproductores. Mejorar diagnóstico, gestión de espacio y recuperación ante interrupciones abruptas.
 - Completar la exportación de escenas, elementos gráficos y otras operaciones pendientes de la fase 4.
 
 ## Fase 6
@@ -51,3 +51,5 @@
 - Incorporar una vista previa de la mezcla de locución y música y opciones de fundido o reducción automática de volumen.
 
 - Validar la instalación de producción, acceso del menú, reproducción y exportación en el escritorio real del usuario. La migración de medios existentes y la actualización de instalaciones existentes no están automatizadas.
+
+- Validar visualmente el título inicial en videos y resoluciones reales del usuario. La vista previa de edición todavía no lo muestra.

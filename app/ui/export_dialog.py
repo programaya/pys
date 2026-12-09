@@ -29,12 +29,38 @@ class ExportDialog(QDialog):
         for number in (24, 25, 30, 60): self.fps.addItem(str(number), number)
         form.addRow('Fotogramas por segundo:', self.fps)
         presentation = json.loads(self.row['presentation'])
+        # Las versiones anteriores permitían guardar archivos con la pantalla
+        # desactivada sin avisar. Recuperar esas selecciones al abrir el editor.
+        if not presentation.get('card_activation_version'):
+            for key in ('intro', 'outro'):
+                if presentation.get(f'{key}_image') or presentation.get(f'{key}_video'):
+                    presentation[f'{key}_enabled'] = True
         self.intro_enabled = QCheckBox('Pantalla de introducción'); self.intro_enabled.setChecked(presentation.get('intro_enabled', False)); form.addRow('', self.intro_enabled)
         self.intro_text = QLineEdit(presentation.get('intro_text', self.row['name'])); self.intro_text.setMaxLength(120); form.addRow('Título de introducción:', self.intro_text)
         self.intro_duration = QDoubleSpinBox(); self.intro_duration.setRange(.5, 10); self.intro_duration.setValue(presentation.get('intro_duration', 3)); self.intro_duration.setSuffix(' s'); form.addRow('Duración introducción:', self.intro_duration)
+        self.title_enabled = QCheckBox('Título sobre el comienzo del video'); self.title_enabled.setChecked(presentation.get('title_enabled', False)); form.addRow('', self.title_enabled)
+        self.title_text = QLineEdit(presentation.get('title_text', '')); self.title_text.setMaxLength(120); form.addRow('Texto del título:', self.title_text)
+        self.title_color = QComboBox()
+        for label, color in (('Blanco', 'white'), ('Amarillo', 'yellow'), ('Rojo', 'red'), ('Azul', 'blue'), ('Negro', 'black')): self.title_color.addItem(label, color)
+        self.title_color.setCurrentIndex(max(0, self.title_color.findData(presentation.get('title_color', 'white')))); form.addRow('Color del título:', self.title_color)
+        self.title_duration = QDoubleSpinBox(); self.title_duration.setRange(.5, 300); self.title_duration.setValue(presentation.get('title_duration', 3)); self.title_duration.setSuffix(' s'); form.addRow('Duración del título:', self.title_duration)
+        for widget in (self.title_text, self.title_color, self.title_duration):
+            widget.setEnabled(self.title_enabled.isChecked()); self.title_enabled.toggled.connect(widget.setEnabled)
+        title_note = QLabel('El título aparece sobre la imagen al comenzar el video, después de la pantalla de introducción si está activada.'); title_note.setWordWrap(True); form.addRow('', title_note)
         self.outro_enabled = QCheckBox('Pantalla de cierre'); self.outro_enabled.setChecked(presentation.get('outro_enabled', False)); form.addRow('', self.outro_enabled)
         self.outro_text = QLineEdit(presentation.get('outro_text', 'Gracias por acompañarnos')); self.outro_text.setMaxLength(120); form.addRow('Texto de cierre:', self.outro_text)
         self.outro_duration = QDoubleSpinBox(); self.outro_duration.setRange(.5, 10); self.outro_duration.setValue(presentation.get('outro_duration', 3)); self.outro_duration.setSuffix(' s'); form.addRow('Duración cierre:', self.outro_duration)
+        self.card_media = {}
+        for key, label in (('intro', 'Introducción'), ('outro', 'Cierre')):
+            self.card_media[key] = {}
+            for kind, title in (('image', 'Imagen'), ('video', 'Video')):
+                field = QLineEdit(presentation.get(f'{key}_{kind}', '')); field.setReadOnly(True)
+                choose_media = QPushButton('Elegir…'); clear_media = QPushButton('Quitar')
+                choose_media.clicked.connect(lambda checked=False, target=field, media_kind=kind, section=key: self.choose_card_media(target, media_kind, section))
+                clear_media.clicked.connect(field.clear)
+                media_row = QHBoxLayout(); media_row.addWidget(field, 1); media_row.addWidget(choose_media); media_row.addWidget(clear_media)
+                form.addRow(f'{label} · {title.lower()}:', media_row); self.card_media[key][kind] = field
+        media_note = QLabel('Elegir un archivo activa automáticamente la pantalla correspondiente. Si elegís imagen y video, se muestra primero la imagen y después el video completo, sin su audio. La duración indicada corresponde a la imagen o a la pantalla solo con texto.'); media_note.setWordWrap(True); form.addRow('', media_note)
         for checkbox, text_field, duration_field in ((self.intro_enabled, self.intro_text, self.intro_duration), (self.outro_enabled, self.outro_text, self.outro_duration)):
             text_field.setEnabled(checkbox.isChecked()); duration_field.setEnabled(checkbox.isChecked())
             checkbox.toggled.connect(text_field.setEnabled); checkbox.toggled.connect(duration_field.setEnabled)
@@ -72,6 +98,14 @@ class ExportDialog(QDialog):
         self.folder_btn = QPushButton('Abrir carpeta'); self.folder_btn.setEnabled(False); self.folder_btn.clicked.connect(self.open_folder); controls.addWidget(self.folder_btn)
         self.summary = QLabel(''); self.summary.setWordWrap(True); layout.addWidget(self.summary)
 
+    def choose_card_media(self, field: QLineEdit, kind: str, section: str) -> None:
+        """Selecciona una imagen o un video sin modificar el archivo original."""
+        filters = 'Imágenes (*.png *.jpg *.jpeg *.webp *.bmp);;Todos los archivos (*)' if kind == 'image' else 'Videos (*.mp4 *.mov *.mkv *.webm *.avi);;Todos los archivos (*)'
+        path, _ = QFileDialog.getOpenFileName(self, 'Elegir archivo', '', filters)
+        if path:
+            field.setText(path)
+            (self.intro_enabled if section == 'intro' else self.outro_enabled).setChecked(True)
+
     def save_music(self):
         """Conserva la ruta externa y el volumen sin reemplazar otros ajustes."""
         try:
@@ -104,17 +138,24 @@ class ExportDialog(QDialog):
             if QMessageBox.question(self, 'Libreto modificado', 'El libreto cambió desde que se generó la locución. ¿Exportar igualmente?') != QMessageBox.StandardButton.Yes: return
         job = {'source': source, 'voice': voice, 'output': path, 'start': self.timeline.get('start', 0), 'end': self.timeline.get('end', self.duration), 'offset': self.timeline.get('offset', 0), 'cues': self.timeline.get('cues', []), 'cuts': self.timeline.get('cuts', []), 'subtitle_mode': self.subtitles.currentData(), 'resolution': self.resolution.currentData(), 'crf': self.quality.currentData(), 'fps': self.fps.currentData()}
         presentation = {'intro_enabled': self.intro_enabled.isChecked(), 'intro_text': self.intro_text.text(), 'intro_duration': self.intro_duration.value(), 'outro_enabled': self.outro_enabled.isChecked(), 'outro_text': self.outro_text.text(), 'outro_duration': self.outro_duration.value()}
+        presentation['card_activation_version'] = 1
+        presentation.update(title_enabled=self.title_enabled.isChecked(), title_text=self.title_text.text(), title_color=self.title_color.currentData(), title_duration=self.title_duration.value())
+        if presentation['title_enabled']:
+            if not presentation['title_text'].strip(): QMessageBox.warning(self, 'Título', 'Indicá el texto del título.'); return
+            job['title'] = {'text': presentation['title_text'], 'color': presentation['title_color'], 'duration': presentation['title_duration']}
         presentation.update({'music_path': self.music_path.text(), 'music_volume': self.music_volume.value()})
         if self.music_path.text():
             job['music'] = self.music_path.text(); job['music_volume'] = self.music_volume.value()
         presentation.update({'subtitle_font': self.subtitle_font.currentText(), 'subtitle_size': self.subtitle_size.value(), 'subtitle_color': self.subtitle_color.currentData(), 'subtitle_position': self.subtitle_position.currentData(), 'subtitle_background': self.subtitle_background.currentData()})
         job['subtitle_style'] = {'font': presentation['subtitle_font'], 'size': presentation['subtitle_size'], 'color': presentation['subtitle_color'], 'position': presentation['subtitle_position'], 'background': presentation['subtitle_background']}
-        if presentation['intro_enabled']:
-            if not presentation['intro_text'].strip(): QMessageBox.warning(self, 'Introducción', 'Indicá el título de la introducción.'); return
-            job['intro'] = {'text': presentation['intro_text'], 'duration': presentation['intro_duration']}
-        if presentation['outro_enabled']:
-            if not presentation['outro_text'].strip(): QMessageBox.warning(self, 'Cierre', 'Indicá el texto del cierre.'); return
-            job['outro'] = {'text': presentation['outro_text'], 'duration': presentation['outro_duration']}
+        for key, label in (('intro', 'Introducción'), ('outro', 'Cierre')):
+            for kind, field in self.card_media[key].items(): presentation[f'{key}_{kind}'] = field.text()
+            if presentation[f'{key}_enabled']:
+                text = presentation[f'{key}_text']
+                image = presentation[f'{key}_image']; video = presentation[f'{key}_video']
+                if not text.strip() and not image and not video:
+                    QMessageBox.warning(self, label, 'Indicá texto, una imagen o un video.'); return
+                job[key] = {'text': text, 'duration': presentation[f'{key}_duration'], 'image': image, 'video': video}
         try: self.store.update(self.project_id, presentation=presentation)
         except Exception as exc: QMessageBox.warning(self, 'Error al guardar', str(exc)); return
         job['extend_last_frame'] = self.extend_frame.isChecked()

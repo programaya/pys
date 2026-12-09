@@ -35,3 +35,13 @@ La navegación entre etapas cuenta con una prueba de persistencia del libreto al
 Las pruebas de exportación comprueban con señales sintéticas la presencia de voz y música, repetición, subtítulos, cortes, marca de agua y errores de archivo faltante.
 
 `test_deployment.py` comprueba el aislamiento de datos, las subcarpetas por proyecto y el instalador en directorios temporales, incluida la protección contra reemplazos.
+
+El título inicial se verifica con una exportación sintética, comprobando su color, presencia y desaparición después de una introducción, además de la persistencia en Qt y el rechazo de duraciones inválidas. Falta validación visual con medios reales.
+
+La exportación de imágenes y videos de introducción y cierre se prueba con medios sintéticos, incluidos música, cortes, subtítulos y marca de agua. Falta validarla con archivos reales y distintos códecs.
+
+La interfaz se prueba seleccionando una imagen con la pantalla inicialmente desactivada y comprobando un fotograma del MP4 exportado.
+
+Se verifica con medios sintéticos que la imagen de cierre aparezca tras extender el último fotograma, también con corte interno y música. Queda pendiente reproducir el fallo informado con los archivos y la instalación del usuario.
+
+Se verifica la recuperación de una selección antigua con pantalla desactivada y que una desactivación explícita en la configuración nueva se respete.

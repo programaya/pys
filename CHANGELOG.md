@@ -2,6 +2,16 @@
 
 ## Sin publicar
 
+- Recupera las imágenes y videos guardados con pantallas desactivadas por versiones anteriores, activando la pantalla al abrir las opciones de exportación.
+
+- Añade pruebas de imagen de cierre después de extender el último fotograma, también con cortes y música; pendiente reproducir el fallo informado con archivos reales.
+
+- Corrige la omisión de archivos seleccionados cuando no se había activado la pantalla: elegir imagen o video activa la introducción o el cierre.
+
+- Permite agregar una imagen y/o un video sin audio a la introducción y al cierre, con texto opcional. Validado con medios sintéticos; pendiente probar con archivos reales.
+
+- Agrega marcas de inicio, fin e intervalos a la barra de vista previa y controles para fijarlas desde la posición actual; pendiente validación gráfica con video real.
+
 - Permite quitar intervalos de espera, con validación de locución y subtítulos y ajuste de tiempos al exportar.
 
 - Permite extender el último fotograma del recorte para acomodar la locución sin cortarla.
@@ -43,3 +53,5 @@ Base inicial de proyectos SQLite, inspección con FFprobe, reproducción Qt y ex
 - Música de fondo opcional en la exportación MP4, con volumen por proyecto y repetición automática de pistas cortas.
 
 - Instalación de usuario para Linux con acceso al menú, datos de producción separados y carpetas de materiales y resultados por proyecto. Se preparó la exclusión de archivos locales para Git.
+
+- Agrega título superpuesto al comienzo del video con texto, color y duración configurables por proyecto.

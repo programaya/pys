@@ -56,7 +56,7 @@ Se verificó la generación real de una muestra genérica con Elena; la reproduc
 
 ## Edición y sincronización inicial
 
-En **Edición y sincronización** podés fijar el inicio y el fin del recorte, marcar intervalos de espera para quitar y colocar la locución en un instante del video original. La vista previa silencia el audio original y reproduce el video y la locución aproximadamente sincronizados. Se informa si el recorte omitiría parte de la locución o si falta tiempo al final: revisalo antes de continuar.
+En **Edición y sincronización**, mové el cursor de la vista previa y usá **Fijar inicio aquí** y **Fijar fin aquí** para delimitar el video. Para quitar un intervalo, ubicá su inicio y pulsá **Inicio de corte aquí**; después ubicá su fin y pulsá **Fin de corte aquí**. Para modificar otro intervalo, seleccionalo en la tabla. La barra muestra las marcas en verde (inicio), rojo (fin) y naranja (intervalos); los tiempos también pueden editarse manualmente. Podés fijar el inicio y el fin del recorte, marcar intervalos de espera para quitar y colocar la locución en un instante del video original. La vista previa silencia el audio original y reproduce el video y la locución aproximadamente sincronizados. Se informa si el recorte omitiría parte de la locución o si falta tiempo al final: revisalo antes de continuar.
 
 Los subtítulos pueden cargarse manualmente o generarse con **Generar desde locución**, que transcribe localmente el audio nuevo y sitúa los segmentos según la posición de la voz. Elegí un modelo ya descargado o confirmá su descarga. El reconocimiento puede equivocarse: compará y corregí tanto el texto como los tiempos; no se alinea automáticamente el libreto definitivo palabra por palabra. El subtítulo activo se muestra debajo de la vista previa. También se pueden exportar SRT o VTT con tiempos del video original. Al exportar el MP4, los tiempos se ajustan al recorte. Podés marcar intervalos internos para quitar esperas: cargá su inicio y fin en segundos del video original. Los intervalos deben estar ordenados y no superponerse; la exportación rechaza los que atraviesen la locución o un subtítulo incluido. Todavía faltan gráficos y ajustes de velocidad.
 
@@ -66,7 +66,7 @@ Desde el proyecto abrí **Exportar MP4**, elegí un destino nuevo, resolución, 
 
 Configurá primero el recorte y la posición de voz en **Edición y sincronización**. Si la locución no entra completa en el recorte, la aplicación impedirá exportar para evitar cortar palabras, salvo que actives **Extender el último fotograma**; esa opción congela la imagen al final del recorte hasta que termine la voz. Los archivos de origen nunca se sobrescriben. La resolución «Hasta Full HD» conserva la proporción y no amplía el video. El resultado se verifica con FFprobe y se puede abrir desde la aplicación.
 
-Podés activar pantallas de introducción y cierre con texto y duración configurables; el texto queda guardado en el proyecto al iniciar la exportación. La locución y los subtítulos seleccionables se desplazan para mantener su posición después de la introducción. Las pantallas usan un diseño fijo y aún no son plantillas reutilizables. Revisá la vista previa y el MP4 generado antes de compartirlo.
+Podés activar pantallas de introducción y cierre con texto opcional, una imagen, un video o ambos. Al elegir un archivo se activa automáticamente la pantalla correspondiente. Si elegís imagen y video, primero se muestra la imagen durante el tiempo configurado y luego el video completo; el texto aparece sobre ambos. Los clips se incorporan sin su audio y se ajustan a la imagen de salida conservando proporciones. Los archivos deben permanecer accesibles. La vista previa de edición no muestra estas pantallas. La configuración se guarda al iniciar la exportación. La locución y los subtítulos seleccionables se desplazan para mantener su posición después de la introducción. Las pantallas usan un diseño fijo y aún no son plantillas reutilizables. Revisá la vista previa y el MP4 generado antes de compartirlo.
 
 ## Perfiles y marca de agua
 
@@ -107,7 +107,7 @@ En **6 · Exportar**, elegí un archivo en **Música de fondo** y ajustá su vol
 
 ## Producción separada de pruebas
 
-La carpeta de código se usa para desarrollo y pruebas con `scripts/run.sh`. Para instalar una compilación independiente en la cuenta de Linux, construí primero el paquete experimental con `scripts/build-linux.sh`; el comando muestra la ruta de la carpeta `dist/ProgramaYaStudio`. Luego ejecutá:
+En este equipo, `~/Proyectos/pys` es la carpeta de desarrollo y demo; desde allí se ejecuta `scripts/run.sh`. La instalación de producción está en `~/ProgramaYaStudio`. Para instalar una compilación independiente en la cuenta de Linux, construí primero el paquete experimental con `scripts/build-linux.sh`; el comando muestra la ruta de la carpeta `dist/ProgramaYaStudio`. Luego ejecutá:
 
 ```bash
 scripts/install-production.sh /ruta/a/dist/ProgramaYaStudio
@@ -134,3 +134,5 @@ git push -u origin main
 ```
 
 No incluyas videos privados, claves o datos de proyectos. La creación del repositorio remoto y su visibilidad quedan a elección del usuario.
+
+En **Exportar MP4**, activá **Título sobre el comienzo del video** para escribir hasta 120 caracteres, elegir el color y ajustar su duración entre 0,5 y 300 segundos. Aparece sobre la imagen, después de la introducción si está activada, y no agrega duración al video. Se guarda al iniciar la exportación; revisá el MP4, ya que la vista previa de edición no lo muestra.
