@@ -1,6 +1,48 @@
 # ProgramaYa Studio
 
+En Libreto, **Guardar versión** conserva una copia manual y **Ver versiones** permite consultarla o restaurarla. Antes de restaurar se guarda el texto actual si no está vacío. Las versiones se incluyen en la copia completa de la base, y se trasladan al recuperar o duplicar un proyecto; al eliminar el proyecto también se eliminan sus versiones.
+
+La revisión de subtítulos ofrece botones **Anterior** y **Siguiente** para seleccionar la fila vecina y ubicar la vista previa. Al exportar un libreto TXT, elegí un archivo nuevo: los existentes se conservan.
+
+En **Edición y subtítulos**, seleccioná una fila y usá **Ir al subtítulo seleccionado** para ubicar la vista previa; luego reproducí para escuchar la locución. Se indican superposiciones y se sugieren como referencia duraciones de 1 a 7 segundos y líneas de hasta 42 caracteres. También se muestra la velocidad aproximada de lectura y se avisa si supera 20 caracteres por segundo. Son avisos orientativos, no límites de exportación ni una corrección automática.
+
+En Exportar, el resumen indica las opciones activas y advierte si se seleccionaron subtítulos sin haber cargado ninguno. Si el reproductor del sistema no se puede abrir, la aplicación lo informa.
+
+En **Exportar**, pulsá **Preparar vista previa** para procesar las opciones actuales y abrir el resultado en el reproductor del sistema, sin elegir un destino. El procesamiento puede tardar tanto como una exportación y ocupa espacio temporal; repetilo después de cambiar opciones. Los archivos temporales se limpian al finalizar normalmente la aplicación. La vista previa no cambia el estado de exportación del proyecto.
+
 Aplicación de escritorio local para preparar videotutoriales. Esta versión incluye importación, transcripción, locución, edición inicial y exportación; algunas funciones siguen en desarrollo. Consultar PENDIENTES.md para las funciones y validaciones pendientes.
+
+La hoja de ruta acordada para las próximas mejoras está en PENDIENTES.md. Antes de exportar se enumeran los archivos seleccionados que no se encuentran.
+
+El rediseño visual se realiza por etapas; su diagnóstico, avances y validaciones pendientes están en [REDISENO_VISUAL.md](REDISENO_VISUAL.md).
+
+En Libreto, la transcripción y el texto definitivo se muestran en paneles ajustables; el indicador informa cuándo hay cambios pendientes y cuándo se guardaron. En Locución, la configuración está separada de la generación y la reproducción.
+
+Los formularios de exportación usan fondo claro y texto oscuro también cuando el sistema utiliza un tema oscuro.
+
+Las casillas muestran una marca blanca sobre azul cuando están activadas; las barras de desplazamiento y los controles deslizantes tienen un indicador de posición visible.
+
+Edición muestra la vista previa a lo ancho del área de trabajo, con sincronización, cortes y subtítulos debajo en un panel ajustable; Exportar agrupa archivo, pantallas, música y subtítulos en secciones. Las funciones y validaciones existentes se mantienen.
+
+En el editor de sincronización, un resumen muestra las pistas sobre el tiempo original del video. Hacé clic o arrastrá sobre ellas para cambiar la posición de reproducción; al hacer clic en un subtítulo o corte también se selecciona su fila para editarla. La música se representa durante el recorte y la duración de la voz aparece cuando el reproductor la informa. Los controles existentes permiten editar los tiempos; la representación es orientativa y aún requiere validación visual en escritorio.
+
+Las pistas bajo la vista previa muestran dónde se ubican video, locución, música y subtítulos; la pista de cortes señala los intervalos que se quitarán. La línea vertical marca la posición actual. Dejá el mouse sobre las pistas para ver la ayuda de uso.
+
+La regla situada sobre las pistas indica segundos del video original y ajusta la separación de marcas al ancho disponible.
+
+En Edición, la pestaña **Marcas visuales** permite agregar rectángulos, círculos y un puntero nuevo al video exportado. Indicá inicio y fin en segundos del video original y posición y tamaño como porcentajes; la ayuda emergente enumera los colores admitidos. El puntero agregado no reemplaza al que pudiera estar grabado. Las marcas se ajustan a los cortes y aparecen en la exportación, pero todavía no se ven sobre la vista previa ni se dibujan con el mouse.
+
+La franja debajo del video muestra el subtítulo activo en la posición actual; cuando no hay uno, lo indica con un mensaje. Ese mensaje es una ayuda de edición y no se exporta.
+
+Para desplazar un subtítulo o corte sin cambiar su duración, mantené **Shift** y arrastralo en su pista. Se comprueban los tiempos y el orden de los intervalos de esa pista; si hay filas incompletas, completalas antes. Las demás comprobaciones de compatibilidad se realizan al exportar.
+
+Para ajustar su duración, mantené **Shift** y arrastrá uno de los extremos del intervalo. En intervalos muy cortos puede resultar más cómodo editar los tiempos en la tabla.
+
+En el editor de sincronización, dejá el mouse sobre la vista previa, la barra, las pistas o las tablas para consultar sus indicaciones.
+
+En exportación podés configurar fundidos de entrada y salida para la música de fondo. El valor cero los desactiva; si el video es corto, cada fundido se limita a la mitad de su duración total.
+
+En **1 · Importar**, elegí **Revisar archivos faltantes…** para localizar referencias guardadas que ya no estén disponibles, seleccioná una y buscá el mismo archivo en su nueva ubicación. Se incluyen video, locución, música, imágenes y videos de introducción o cierre, y logo del perfil. Confirmá que se trata del mismo archivo: la aplicación no puede comprobarlo; de otro modo podrían dejar de coincidir los tiempos y datos guardados. Cambiar el logo afecta a todos los proyectos que usan ese perfil. Los archivos no se copian ni se modifican. El flujo aún debe validarse en el escritorio con archivos reales.
 
 ## Linux Mint
 
@@ -103,7 +145,7 @@ La ventana principal organiza el trabajo en las pestañas **Importar**, **Separa
 
 ## Música de fondo
 
-En **6 · Exportar**, elegí un archivo en **Música de fondo** y ajustá su volumen (20 % por defecto). La música comienza con el video final, incluidas la introducción y el cierre, y se repite si es más corta. Usá **Quitar** para exportar sin música. La vista previa de edición no reproduce esta mezcla; revisá el MP4 exportado. El archivo se usa desde su ubicación original, por lo que debe permanecer accesible.
+En **6 · Exportar**, elegí un archivo en **Música de fondo** y ajustá su volumen (20 % por defecto). La música comienza con el video final, incluidas la introducción y el cierre, y se repite si es más corta. La locución comienza después de la introducción, respetando su posición configurada en Edición. Usá **Quitar** para exportar sin música. La vista previa de edición no reproduce esta mezcla; revisá el MP4 exportado. El archivo se usa desde su ubicación original, por lo que debe permanecer accesible.
 
 ## Producción separada de pruebas
 
@@ -114,6 +156,8 @@ scripts/install-production.sh /ruta/a/dist/ProgramaYaStudio
 ```
 
 La instalación por defecto utiliza `~/ProgramaYaStudio` y crea un acceso **ProgramaYa Studio** en el menú de aplicaciones del usuario. Opcionalmente se puede pasar otra carpeta de destino como segundo argumento. El instalador no reemplaza una carpeta ni un acceso ya existentes. Requiere FFmpeg, FFprobe y las bibliotecas gráficas del sistema; el paquete es experimental y debe validarse en el escritorio de destino.
+
+Para actualizar una instalación existente, cerrá la aplicación y ejecutá `bash scripts/update-production.sh /ruta/al/paquete ~/ProgramaYaStudio`. El actualizador prepara la copia nueva y conserva la aplicación anterior en una carpeta `aplicacion-anterior-*`; no modifica `datos`, `proyectos` ni el acceso al menú.
 
 Dentro de `~/ProgramaYaStudio`, `aplicacion/` contiene el programa, `datos/` la base y las copias, y `proyectos/` las carpetas de los proyectos. Al crear un proyecto se genera una carpeta con su ID, por ejemplo `proyecto-000001/`, con `materiales/`, `audio/`, `subtitulos/` y `videos-terminados/`. En **Importar**, el botón **Abrir carpeta del proyecto** permite encontrarlas. Las locuciones generadas se guardan en `audio/`; la extracción, la exportación del libreto, los subtítulos y el MP4 sugieren su carpeta correspondiente, pero se puede elegir otra.
 
@@ -135,4 +179,6 @@ git push -u origin main
 
 No incluyas videos privados, claves o datos de proyectos. La creación del repositorio remoto y su visibilidad quedan a elección del usuario.
 
-En **Exportar MP4**, activá **Título sobre el comienzo del video** para escribir hasta 120 caracteres, elegir el color y ajustar su duración entre 0,5 y 300 segundos. Aparece sobre la imagen, después de la introducción si está activada, y no agrega duración al video. Se guarda al iniciar la exportación; revisá el MP4, ya que la vista previa de edición no lo muestra.
+
+
+En **Introducción y cierre**, elegí el color de fondo común y, opcionalmente, un fondo sólido para el texto; **Sin fondo** elimina el recuadro. El fondo común también rellena los márgenes de imágenes o videos de pantalla. Para cambiar el texto de la pantalla inicial usá **Texto de la pantalla de introducción**. Los colores se guardan al iniciar la vista previa o exportación.

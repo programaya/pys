@@ -9,6 +9,21 @@ from app.store import Store, data_dir, project_dir
 
 
 class DeploymentTest(unittest.TestCase):
+    def test_update_preserves_previous_application_and_data(self):
+        """La actualización conserva los proyectos, datos y aplicación anterior."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); bundle = root / 'paquete'; bundle.mkdir()
+            binary = bundle / 'ProgramaYaStudio'; binary.write_text('versión nueva'); binary.chmod(0o755)
+            production = root / 'produccion'; application = production / 'aplicacion'; application.mkdir(parents=True)
+            old = application / 'ProgramaYaStudio'; old.write_text('versión anterior'); old.chmod(0o755)
+            (production / 'iniciar.sh').write_text('lanzador')
+            (production / 'datos').mkdir(); (production / 'datos' / 'proyectos.db').write_text('datos')
+            subprocess.run(['bash', 'scripts/update-production.sh', str(bundle), str(production)], check=True, capture_output=True, text=True)
+            self.assertEqual((application / 'ProgramaYaStudio').read_text(), 'versión nueva')
+            backups = list(production.glob('aplicacion-anterior-*/aplicacion/ProgramaYaStudio'))
+            self.assertEqual(len(backups), 1); self.assertEqual(backups[0].read_text(), 'versión anterior')
+            self.assertEqual((production / 'datos' / 'proyectos.db').read_text(), 'datos')
+
     def test_project_folders_and_separate_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

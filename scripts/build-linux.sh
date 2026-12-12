@@ -12,6 +12,7 @@ build_dir=$(mktemp -d "$base/programaya-build-XXXXXXXX")
 echo "Compilando en $build_dir"
 .venv/bin/python -m PyInstaller --noconfirm --log-level WARN --onedir --name ProgramaYaStudio \
   --workpath "$build_dir/work" --distpath "$build_dir/dist" --specpath "$build_dir" \
+  --add-data "$PWD/app/ui/assets:app/ui/assets" \
   --hidden-import app.services.transcription.worker --hidden-import app.services.tts.worker --hidden-import app.services.export.worker \
   --collect-all faster_whisper --collect-all ctranslate2 --collect-all av --collect-all edge_tts main.py
 printf 'Paquete creado en: %s/dist/ProgramaYaStudio\n' "$build_dir"

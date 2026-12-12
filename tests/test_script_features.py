@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from app.services.script import estimate, pause_marker, scene_marker
 from app.services.spelling import SpellChecker
 from app.services.ai.providers import OllamaProvider, OpenAIProvider
@@ -15,6 +15,48 @@ from app.ui.script_dialog import ScriptDialog
 
 
 class ScriptFeaturesTest(unittest.TestCase):
+    def test_manual_versions_are_isolated_and_survive_reopen(self):
+        """Las versiones persisten y no se mezclan entre proyectos."""
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / 'db'; store = Store(db); first = store.create('Uno'); second = store.create('Dos')
+            dialog = ScriptDialog(store, first); dialog.script.setPlainText('Primera versión'); dialog.save_version()
+            dialog.script.setPlainText('Segunda versión'); dialog.save_version(); dialog.close()
+            self.assertEqual([v['text'] for v in store.list_script_versions(first)], ['Segunda versión', 'Primera versión'])
+            self.assertEqual(store.list_script_versions(second), [])
+            store.db.close(); store = Store(db)
+            self.assertEqual(len(store.list_script_versions(first)), 2)
+            store.delete(first)
+            self.assertEqual(store.db.execute('SELECT count(*) FROM script_versions').fetchone()[0], 0)
+            store.db.close()
+
+    def test_export_never_overwrites_existing_file(self):
+        """Una exportación TXT conserva archivos preexistentes y crea destinos nuevos."""
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); existing = root / 'original.txt'; existing.write_text('original', encoding='utf-8')
+            store = Store(root / 'db'); ident = store.create('Tutorial'); dialog = ScriptDialog(store, ident)
+            dialog.script.setPlainText('nuevo')
+            with patch.object(QFileDialog, 'getSaveFileName', return_value=(str(existing), '')), patch.object(QMessageBox, 'warning') as warning:
+                dialog.export_txt(); warning.assert_called_once()
+            self.assertEqual(existing.read_text(encoding='utf-8'), 'original')
+            new = root / 'nuevo.txt'
+            with patch.object(QFileDialog, 'getSaveFileName', return_value=(str(new), '')):
+                dialog.export_txt()
+            self.assertEqual(new.read_text(encoding='utf-8'), 'nuevo')
+            dialog.close(); store.db.close()
+
+    def test_script_save_indicator_tracks_persistence(self):
+        """El indicador solo confirma el guardado después de escribir SQLite."""
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / 'db'); ident = store.create('Tutorial')
+            dialog = ScriptDialog(store, ident); dialog.script.setPlainText('Texto de prueba')
+            self.assertEqual(dialog.save_status.text(), 'Cambios sin guardar')
+            dialog.save_script()
+            self.assertEqual(dialog.save_status.text(), 'Guardado')
+            self.assertEqual(store.get(ident)['script'], 'Texto de prueba')
+            dialog.close(); store.db.close()
     def test_markers_and_estimate(self):
         self.assertEqual(estimate(f'{scene_marker("Inicio")}\nhola mundo {pause_marker(3)}'), (2, 2 * 60 / 130 + 3))
         with self.assertRaises(ValueError): scene_marker('uno]\ndos')

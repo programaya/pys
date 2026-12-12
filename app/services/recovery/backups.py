@@ -65,6 +65,16 @@ def list_projects(path: Path) -> list[dict]:
             for field in FIELDS:
                 if not isinstance(item[field], str): raise ValueError(f'El campo {field} no es texto válido.')
             result.append(item)
+        version_schema = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='script_versions'").fetchone()
+        if version_schema and version_schema[0] and not version_schema[0].lstrip().upper().startswith('CREATE VIRTUAL'):
+            columns = {entry[1] for entry in db.execute('PRAGMA table_info(script_versions)')}
+            if {'id', 'project_id', 'created', 'text'} <= columns:
+                by_id = {item['id']: item for item in result}
+                for version in db.execute('SELECT project_id, created, text FROM script_versions ORDER BY id'):
+                    if version['project_id'] in by_id:
+                        if not isinstance(version['created'], str) or not isinstance(version['text'], str):
+                            raise ValueError('El historial de libreto de la copia tiene un formato inválido.')
+                        by_id[version['project_id']].setdefault('_script_versions', []).append({'created': version['created'], 'text': version['text']})
         profile_schema = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='profiles'").fetchone()
         if profile_schema and profile_schema[0] and not profile_schema[0].lstrip().upper().startswith('CREATE VIRTUAL'):
             columns = {entry[1] for entry in db.execute('PRAGMA table_info(profiles)')}

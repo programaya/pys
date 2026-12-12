@@ -88,22 +88,36 @@ class ExportTest(unittest.TestCase):
         self.assertAlmostEqual(result['duration'], 2.8, delta=.3)
         self.assertIn('subtitle', [stream['codec_type'] for stream in media_info(self.output)['streams']])
 
-    def test_title_is_visible_only_at_start_of_video_after_intro(self):
-        """El título se dibuja sobre el video, sin extender su duración."""
-        self.job.update(subtitle_mode='none', intro={'text': 'Inicio', 'duration': 1},
-                        title={'text': 'TÍTULO 100%', 'duration': 1, 'color': 'yellow'})
-        result = export(self.job, lambda _: None, lambda: False)
-        self.assertAlmostEqual(result['duration'], 3.3, delta=.3)
-        def yellow_pixels(at):
-            frame = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(at), '-i', str(self.output), '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
-            return sum(frame[i] > 130 and frame[i+1] > 130 and frame[i+2] < 100 for i in range(0, len(frame), 3))
-        self.assertGreater(yellow_pixels(1.3), 5)
-        self.assertEqual(yellow_pixels(2.3), 0)
+    def test_card_colors_render_on_export(self):
+        """Los colores elegidos se reflejan en la pantalla y su texto."""
+        self.job.update(subtitle_mode='none', intro={'text': 'Inicio', 'duration': 1, 'background': '#ff0000', 'text_background': '#00ff00'})
+        export(self.job, lambda _: None, lambda: False)
+        frame = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '0.4', '-i', str(self.output), '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+        pixels = list(zip(frame[0::3], frame[1::3], frame[2::3]))
+        self.assertGreater(sum(r > 180 and g < 70 and b < 70 for r, g, b in pixels), 1000)
+        self.assertGreater(sum(g > 150 and r < 100 and b < 100 for r, g, b in pixels), 10)
 
-    def test_invalid_title_is_rejected(self):
-        self.job['title'] = {'text': 'Título', 'duration': float('nan'), 'color': 'white'}
-        with self.assertRaisesRegex(ValueError, 'título'): export(self.job, lambda _: None, lambda: False)
-        self.assertFalse(self.output.exists())
+    def test_visual_marks_follow_original_time_through_cut_and_intro(self):
+        """Una marca conserva su tiempo cuando se elimina un intervalo anterior."""
+        self.job.update(subtitle_mode='none', offset=1.2, cuts=[{'start': .3, 'end': .6}], intro={'text': 'Inicio', 'duration': 1}, annotations=[{'kind': 'rectangle', 'color': 'red', 'start': 1.0, 'end': 1.8, 'x': 20, 'y': 20, 'width': 50, 'height': 50}])
+        export(self.job, lambda _: None, lambda: False)
+        def red_pixels(at):
+            frame = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(at), '-i', str(self.output), '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+            return sum(frame[i] > 130 and frame[i + 1] < 100 and frame[i + 2] < 100 for i in range(0, len(frame), 3))
+        self.assertLess(red_pixels(1.2), 10)
+        self.assertGreater(red_pixels(1.8), 50)
+        self.assertLess(red_pixels(2.5), 10)
+
+    def test_ellipse_mark_and_invalid_coordinates(self):
+        """La elipse se dibuja y las marcas fuera del cuadro se rechazan."""
+        mark = {'kind': 'ellipse', 'color': 'yellow', 'start': .4, 'end': 1.4, 'x': 10, 'y': 10, 'width': 50, 'height': 60}
+        pointer = {'kind': 'pointer', 'color': 'white', 'start': .4, 'end': 1.4, 'x': 70, 'y': 20, 'width': 20, 'height': 40}
+        self.job.update(subtitle_mode='none', annotations=[mark, pointer]); export(self.job, lambda _: None, lambda: False)
+        frame = subprocess.run(['ffmpeg', '-v', 'error', '-ss', '0.5', '-i', str(self.output), '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+        self.assertGreater(sum(frame[i] > 130 and frame[i+1] > 130 and frame[i+2] < 100 for i in range(0, len(frame), 3)), 20)
+        self.assertGreater(sum(frame[i] > 180 and frame[i+1] > 180 and frame[i+2] > 180 for i in range(0, len(frame), 3)), 20)
+        self.job['output'] = str(self.root / 'invalid.mp4'); mark['width'] = 95
+        with self.assertRaisesRegex(ValueError, 'Marca 1'): export(self.job, lambda _: None, lambda: False)
 
     def test_permanent_subtitles_render_into_frames(self):
         """Los subtítulos permanentes alteran la imagen y no agregan pista."""
@@ -133,6 +147,40 @@ class ExportTest(unittest.TestCase):
         self.assertGreater(magnitude(1.8, 400), 100)
         self.assertIn('subtitle', [stream['codec_type'] for stream in media_info(self.output)['streams']])
         self.assertEqual(music.read_bytes(), original)
+
+    def test_intro_plays_music_but_delays_voice(self):
+        """La locución no se mezcla hasta terminar la introducción."""
+        import array
+        import math
+        music = self.root / 'intro-music.wav'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=400:duration=0.35', str(music)], check=True)
+        self.job.update(intro={'text': 'Inicio', 'duration': 1}, offset=.2, music=str(music), music_volume=50, subtitle_mode='none')
+        export(self.job, lambda _: None, lambda: False)
+        raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(self.output), '-map', '0:a:0', '-f', 's16le', '-ac', '1', '-ar', '8000', '-'], capture_output=True, check=True).stdout
+        samples = array.array('h'); samples.frombytes(raw)
+        def magnitude(start, frequency):
+            segment = samples[int(start * 8000):int((start + .2) * 8000)]
+            return abs(sum(value * complex(math.cos(2 * math.pi * frequency * i / 8000), -math.sin(2 * math.pi * frequency * i / 8000)) for i, value in enumerate(segment))) / len(segment)
+        self.assertGreater(magnitude(.5, 400), 200)
+        self.assertLess(magnitude(.5, 900), 30)
+        self.assertGreater(magnitude(1.2, 900), 500)
+
+    def test_music_fades_at_start_and_end(self):
+        """Comprueba la amplitud de la música en un MP4 generado realmente."""
+        import array
+        import math
+        music = self.root / 'music.wav'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=400:duration=0.35', str(music)], check=True)
+        self.job.update(music=str(music), music_volume=100, music_fade=.7)
+        export(self.job, lambda _: None, lambda: False)
+        raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(self.output), '-map', '0:a:0', '-f', 's16le', '-ac', '1', '-ar', '8000', '-'], capture_output=True, check=True).stdout
+        samples = array.array('h'); samples.frombytes(raw)
+        def magnitude(start):
+            segment = samples[int(start * 8000):int((start + .1) * 8000)]
+            return abs(sum(value * complex(math.cos(2 * math.pi * 400 * i / 8000), -math.sin(2 * math.pi * 400 * i / 8000)) for i, value in enumerate(segment))) / len(segment)
+        middle = magnitude(1.3)
+        self.assertGreater(middle, magnitude(.05) * 2)
+        self.assertGreater(middle, magnitude(2.15) * 2)
 
     def test_music_with_cut_and_watermark(self):
         """La mezcla conserva los índices de entradas con cortes y marca de agua."""

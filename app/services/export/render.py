@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -14,6 +15,7 @@ from pathlib import Path
 from app.utils.system import system_environment
 from typing import Callable
 from app.services.synchronization.timeline import subtitle_text, validate_clip, validate_cues, validate_cuts
+from app.services.synchronization.annotations import validate_annotations, visible_intervals
 
 
 log = logging.getLogger(__name__)
@@ -51,6 +53,7 @@ def build_job(job: dict, video: dict, audio: dict) -> dict:
     if extension > 300: raise ValueError('La extensión del último fotograma supera los 300 segundos.')
     if extension <= 0.001: extension = 0.0
     cuts = validate_cuts(job.get('cuts', []), start, end)
+    annotations = validate_annotations(job.get('annotations', []), duration)
     for a, b in cuts:
         if a < offset + voice_duration and b > offset:
             raise ValueError('Un corte atraviesa la locución. Ajustalo para no cortar palabras.')
@@ -99,6 +102,9 @@ def build_job(job: dict, video: dict, audio: dict) -> dict:
             if not isinstance(text, str) or len(text) > 120 or '\x00' in text or not math.isfinite(card_duration) or not .5 <= card_duration <= 10:
                 raise ValueError('Cada pantalla admite texto de hasta 120 caracteres y duración de imagen entre 0,5 y 10 segundos.')
             if not text.strip() and not image and not clip: raise ValueError('La pantalla necesita texto, imagen o video.')
+            for color_key in ('background', 'text_background'):
+                color_value = value.get(color_key, '#1b2b46' if color_key == 'background' else '')
+                if not isinstance(color_value, str) or (color_value and not re.fullmatch(r'#[0-9a-fA-F]{6}', color_value)): raise ValueError('Color de pantalla inválido.')
             segments = []
             for kind, path in (('image', image), ('video', clip)):
                 if not path: continue
@@ -114,17 +120,7 @@ def build_job(job: dict, video: dict, audio: dict) -> dict:
                     if not math.isfinite(length) or length <= 0: raise ValueError('Duración de video de pantalla inválida.')
                 else: length = card_duration
                 segments.append({'kind': kind, 'path': str(media_path.resolve()), 'duration': length})
-            cards[key] = {'text': text.strip(), 'duration': sum(x['duration'] for x in segments) if segments else card_duration, 'segments': segments}
-    title = job.get('title')
-    if title is not None:
-        if not isinstance(title, dict): raise ValueError('Configuración del título inválida.')
-        title_text = title.get('text', '')
-        try: title_duration = float(title.get('duration', 0))
-        except (ValueError, TypeError): raise ValueError('Duración del título inválida.') from None
-        if (not isinstance(title_text, str) or not title_text.strip() or len(title_text) > 120 or '\x00' in title_text
-                or title.get('color') not in ('white', 'yellow', 'red', 'blue', 'black')
-                or not math.isfinite(title_duration) or not .5 <= title_duration <= 300):
-            raise ValueError('El título necesita texto de hasta 120 caracteres, color válido y duración entre 0,5 y 300 segundos.')
+            cards[key] = {'text': text.strip(), 'duration': sum(x['duration'] for x in segments) if segments else card_duration, 'segments': segments, 'background': value.get('background', '#1b2b46') or '#1b2b46', 'text_background': value.get('text_background', '')}
     intro_duration = cards.get('intro', {}).get('duration', 0)
     outro_duration = cards.get('outro', {}).get('duration', 0)
     keep = []
@@ -133,7 +129,7 @@ def build_job(job: dict, video: dict, audio: dict) -> dict:
         if cursor < cut_start: keep.append((cursor-start, cut_start-start))
         cursor = cut_end
     if cursor < end: keep.append((cursor-start, end-start))
-    return {'clip_duration': end-start-removed, 'keep': keep, 'has_cuts': bool(cuts), 'duration': end-start-removed+extension, 'extension': extension, 'total_duration': end-start-removed+extension+intro_duration+outro_duration, 'intro_duration': intro_duration, 'outro_duration': outro_duration, 'cards': cards, 'delay_ms': round((offset-start-removed_before_voice+intro_duration)*1000), 'subtitles': subtitles, 'subtitle_mode': subtitle_mode}
+    return {'clip_duration': end-start-removed, 'keep': keep, 'has_cuts': bool(cuts), 'duration': end-start-removed+extension, 'extension': extension, 'total_duration': end-start-removed+extension+intro_duration+outro_duration, 'intro_duration': intro_duration, 'outro_duration': outro_duration, 'cards': cards, 'delay_ms': round((offset-start-removed_before_voice+intro_duration)*1000), 'subtitles': subtitles, 'subtitle_mode': subtitle_mode, 'annotations': [(item, visible_intervals(item, start, end, cuts)) for item in annotations]}
 
 
 def export(job: dict, progress: Callable[[float], None], cancelled: Callable[[], bool]) -> dict:
@@ -153,6 +149,10 @@ def export(job: dict, progress: Callable[[float], None], cancelled: Callable[[],
         try: volume = float(job.get('music_volume', 20))
         except (TypeError, ValueError): raise ValueError('Volumen de música inválido.') from None
         if not math.isfinite(volume) or not 0 <= volume <= 100: raise ValueError('El volumen de música debe estar entre 0 y 100 %.')
+        try: fade = float(job.get('music_fade', 0))
+        except (TypeError, ValueError): raise ValueError('Duración de fundido inválida.') from None
+        if not math.isfinite(fade) or not 0 <= fade <= 10: raise ValueError('El fundido de música debe estar entre 0 y 10 segundos.')
+        fade = min(fade, plan['total_duration'] / 2)
         try: music_info = media_info(music)
         except (subprocess.CalledProcessError, ValueError): raise ValueError('No se pudo leer el archivo de música.') from None
         if not any(stream.get('codec_type') == 'audio' for stream in music_info.get('streams', [])): raise ValueError('El archivo de música no contiene audio.')
@@ -185,15 +185,11 @@ def export(job: dict, progress: Callable[[float], None], cancelled: Callable[[],
             if plan['extension']:
                 filters += f",tpad=stop_mode=clone:stop_duration={plan['extension']}"
             filters += burn_filter
-            if job.get('title'):
-                title = job['title']
-                (Path(temp) / 'title.txt').write_text(textwrap.fill(title['text'].strip(), width=32), encoding='utf-8')
-                box_color = 'white@0.7' if title['color'] == 'black' else 'black@0.5'
-                filters += (f",drawtext=textfile=title.txt:expansion=none:fontcolor={title['color']}:"
-                            f"fontsize='min(h/12,56)':x=(w-text_w)/2:y=h*0.1:"
-                            f"box=1:boxcolor={box_color}:boxborderw=5:enable='lt(t,{float(title['duration'])})'")
             if plan['cards']:
                 filters += f",tpad=start_mode=add:start_duration={plan['intro_duration']}:stop_mode=add:stop_duration={plan['outro_duration']}:color=0x1B2B46"
+            for key, card in plan['cards'].items():
+                condition = f"lt(t,{plan['intro_duration']})" if key == 'intro' else f"gte(t,{plan['intro_duration'] + plan['duration']})"
+                filters += f",drawbox=x=0:y=0:w=iw:h=ih:color=0x{card['background'][1:]}:t=fill:enable='{condition}'"
             card_inputs = []
             next_index = music_index + int(bool(music))
             for key, card in plan['cards'].items():
@@ -226,8 +222,31 @@ def export(job: dict, progress: Callable[[float], None], cancelled: Callable[[],
                 if not card['text']: continue
                 (Path(temp) / f'{key}.txt').write_text(textwrap.fill(card['text'], width=32), encoding='utf-8')
                 condition = f"lt(t,{plan['intro_duration']})" if key == 'intro' else f"gte(t,{plan['intro_duration']+plan['duration']})"
-                graph += f"[{current}]drawtext=textfile={key}.txt:expansion=none:fontcolor=white:fontsize='min(h/12,56)':x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=black@0.5:enable='{condition}'[text{key}];"
+                background = card['text_background']
+                box = f"box=1:boxcolor=0x{background[1:]}:boxborderw=5:" if background else ''
+                graph += f"[{current}]drawtext=textfile={key}.txt:expansion=none:fontcolor=white:fontsize='min(h/12,56)':x=(w-text_w)/2:y=(h-text_h)/2:{box}enable='{condition}'[text{key}];"
                 current = f'text{key}'
+            for i, (item, intervals) in enumerate(plan['annotations']):
+                if not intervals: continue
+                from PySide6.QtCore import QPointF, QRectF, Qt
+                from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
+                image = QImage(1000, 1000, QImage.Format.Format_ARGB32); image.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(image); painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setPen(QPen(QColor(item['color']), 20)); painter.setBrush(Qt.BrushStyle.NoBrush)
+                rect = QRectF(item['x'] * 10 + 10, item['y'] * 10 + 10, max(0, item['width'] * 10 - 20), max(0, item['height'] * 10 - 20))
+                if item['kind'] == 'pointer':
+                    painter.setPen(QPen(QColor('black'), 8)); painter.setBrush(QColor(item['color']))
+                    painter.drawPolygon(QPolygonF([QPointF(rect.left(), rect.top()), QPointF(rect.left(), rect.bottom()), QPointF(rect.left() + rect.width() * .30, rect.top() + rect.height() * .73), QPointF(rect.left() + rect.width() * .49, rect.bottom()), QPointF(rect.left() + rect.width() * .63, rect.top() + rect.height() * .92), QPointF(rect.left() + rect.width() * .45, rect.top() + rect.height() * .66), QPointF(rect.right(), rect.top() + rect.height() * .64)]))
+                else:
+                    (painter.drawRect if item['kind'] == 'rectangle' else painter.drawEllipse)(rect)
+                painter.end()
+                path = Path(temp) / f'annotation-{i}.png'
+                if not image.save(str(path)): raise OSError('No se pudo preparar una marca visual.')
+                command += ['-loop', '1', '-i', str(path)]
+                condition = '+'.join(f"(gte(t,{a + plan['intro_duration']:.6f})*lt(t,{b + plan['intro_duration']:.6f}))" for a, b in intervals)
+                graph += (f"[{next_index}:v][{current}]scale2ref=w=iw:h=ih[mark{i}][markref{i}];"
+                          f"[markref{i}][mark{i}]overlay=x=0:y=0:enable='{condition}'[marked{i}];")
+                current = f'marked{i}'; next_index += 1
             if watermark:
                 logo_index = next_index
                 command += ['-loop', '1', '-i', str(Path(watermark['logo']).resolve())]
@@ -243,12 +262,13 @@ def export(job: dict, progress: Callable[[float], None], cancelled: Callable[[],
                 graph += f'[{current}]null[vout]'
             command += ['-filter_complex_threads', '1', '-filter_complex', graph, '-map', '[vout]']
             if music:
-                audio_graph = (f"[1:a:0]adelay={plan['delay_ms']}:all=1,apad[voice];"
-                               f"[{music_index}:a:0]volume={volume / 100}[music];"
+                fades = f",afade=t=in:st=0:d={fade:.6f},afade=t=out:st={plan['total_duration'] - fade:.6f}:d={fade:.6f}" if fade else ''
+                audio_graph = (f"[1:a:0]asetpts=PTS-STARTPTS,adelay={plan['delay_ms']}:all=1,apad[voice];"
+                               f"[{music_index}:a:0]volume={volume / 100}{fades}[music];"
                                "[voice][music]amix=inputs=2:duration=longest:normalize=0:dropout_transition=0[aout]")
                 command += ['-filter_complex', audio_graph, '-map', '[aout]']
             else:
-                command += ['-map', '1:a:0', '-af', f"adelay={plan['delay_ms']}:all=1,apad"]
+                command += ['-map', '1:a:0', '-af', f"asetpts=PTS-STARTPTS,adelay={plan['delay_ms']}:all=1,apad"]
             command += ['-t', str(plan['total_duration']), '-c:v', 'libx264', '-preset', 'medium', '-crf', str(job['crf']), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart']
             if job.get('fps'): command += ['-r', str(job['fps'])]
             if plan['subtitles'] and plan['subtitle_mode'] == 'selectable': command += ['-map', '2:0', '-c:s', 'mov_text', '-metadata:s:s:0', 'language=spa']

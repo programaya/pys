@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 from PySide6.QtCore import QProcess, QTimer, QUrl, Qt, Slot
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PySide6.QtWidgets import (QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QVBoxLayout)
+from PySide6.QtWidgets import (QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QVBoxLayout, QWidget)
 from app.services.tts.core import scenes, script_hash
 from app.utils.workers import worker_command
 from app.store import Store, data_dir, project_dir
@@ -18,9 +18,11 @@ class VoiceDialog(QDialog):
         super().__init__(parent); self.store = store; self.project_id = project_id; self.process = None; self.buffer = b''; self.job = None; self.result = None; self.error = None; self.cancelling = False
         self.setWindowTitle('Locución'); self.resize(760, 650)
         layout = QVBoxLayout(self)
+        title = QLabel('Locución'); title.setObjectName('sectionTitle'); layout.addWidget(title)
         notice = QLabel('Edge TTS es experimental y no oficial. Requiere Internet y envía el texto al proveedor; su uso y disponibilidad no están garantizados. Revisá sus condiciones para uso comercial.')
         notice.setWordWrap(True); layout.addWidget(notice)
-        form = QFormLayout(); layout.addLayout(form)
+        columns = QSplitter(Qt.Orientation.Horizontal); layout.addWidget(columns, 1)
+        settings = QGroupBox('Configuración de voz'); columns.addWidget(settings); form = QFormLayout(settings)
         self.provider = QLabel('Edge TTS experimental · español de Argentina'); form.addRow('Proveedor:', self.provider)
         self.voice = QComboBox(); self.voice.addItem('Elena · voz femenina argentina', 'es-AR-ElenaNeural'); self.voice.addItem('Tomás · voz masculina argentina', 'es-AR-TomasNeural'); form.addRow('Voz:', self.voice)
         self.rate = QSpinBox(); self.rate.setRange(-50, 50); self.rate.setValue(-10); self.rate.setSuffix(' %'); form.addRow('Velocidad:', self.rate)
@@ -30,21 +32,37 @@ class VoiceDialog(QDialog):
         self.scene = QComboBox(); self.script = store.get(project_id)['script']; self.scenes = scenes(self.script)
         for title, _ in self.scenes: self.scene.addItem(title)
         form.addRow('Escena para regenerar:', self.scene)
-        row = QHBoxLayout(); layout.addLayout(row)
-        for title, fn in [('Escuchar muestra', lambda: self.generate('sample')), ('Generar locución completa', lambda: self.generate('full')), ('Regenerar escena', lambda: self.generate('scene')), ('Importar audio externo', self.import_audio)]:
-            button = QPushButton(title); button.clicked.connect(fn); row.addWidget(button)
-        self.progress = QProgressBar(); layout.addWidget(self.progress); self.message = QLabel(); self.message.setWordWrap(True); layout.addWidget(self.message)
-        self.cancel_btn = QPushButton('Cancelar operación'); self.cancel_btn.setEnabled(False); self.cancel_btn.clicked.connect(self.cancel); layout.addWidget(self.cancel_btn)
+        output_panel = QWidget(); output_layout = QVBoxLayout(output_panel); columns.addWidget(output_panel); columns.setSizes([360, 540])
+        generation = QGroupBox('Muestra y generación'); output_layout.addWidget(generation); generation_layout = QVBoxLayout(generation)
+        guide = QLabel('Escuchá una muestra antes de generar la locución completa.'); guide.setWordWrap(True); generation_layout.addWidget(guide)
+        row = QHBoxLayout(); generation_layout.addLayout(row)
+        for index, (title, fn) in enumerate([('Escuchar muestra', lambda: self.generate('sample')), ('Generar locución completa', lambda: self.generate('full')), ('Regenerar escena', lambda: self.generate('scene')), ('Importar audio externo', self.import_audio)]):
+            if index == 2:
+                row = QHBoxLayout(); generation_layout.addLayout(row)
+            button = QPushButton(title); button.setProperty('role', 'primary' if title == 'Generar locución completa' else 'secondary'); button.clicked.connect(fn); row.addWidget(button)
+        self.progress = QProgressBar(); self.progress.hide(); generation_layout.addWidget(self.progress); self.message = QLabel(); self.message.setWordWrap(True); generation_layout.addWidget(self.message)
+        self.cancel_btn = QPushButton('Cancelar operación'); self.cancel_btn.setEnabled(False); self.cancel_btn.clicked.connect(self.cancel); generation_layout.addWidget(self.cancel_btn)
         self.audio = QAudioOutput(self); self.player = QMediaPlayer(self); self.player.setAudioOutput(self.audio); self.audio.setVolume(.8)
         self.player.errorOccurred.connect(lambda code, text: QMessageBox.warning(self, 'Reproducción', text) if text else None)
-        controls = QHBoxLayout(); layout.addLayout(controls)
+        result = QGroupBox('Locución del proyecto'); result_layout = QVBoxLayout(result); output_layout.addWidget(result)
+        controls = QHBoxLayout(); result_layout.addLayout(controls)
         play = QPushButton('Reproducir / pausar'); play.clicked.connect(self.toggle); controls.addWidget(play)
         self.seek = QSlider(); self.seek.setOrientation(Qt.Orientation.Horizontal); self.seek.sliderMoved.connect(self.player.setPosition); controls.addWidget(self.seek)
-        current_button = QPushButton('Cargar locución del proyecto'); current_button.clicked.connect(self.load_current); controls.addWidget(current_button)
-        export_button = QPushButton('Exportar locución'); export_button.clicked.connect(self.export_audio); controls.addWidget(export_button)
-        self.player.durationChanged.connect(lambda value: self.seek.setRange(0, value)); self.player.positionChanged.connect(lambda value: self.seek.setValue(value) if not self.seek.isSliderDown() else None)
-        self.current = QLabel(); self.current.setWordWrap(True); layout.addWidget(self.current)
+        self.clock = QLabel('0:00 / 0:00'); controls.addWidget(self.clock)
+        result_actions = QHBoxLayout(); result_layout.addLayout(result_actions)
+        current_button = QPushButton('Cargar locución del proyecto'); current_button.clicked.connect(self.load_current); result_actions.addWidget(current_button)
+        export_button = QPushButton('Exportar locución'); export_button.clicked.connect(self.export_audio); result_actions.addWidget(export_button)
+        self.player.durationChanged.connect(lambda value: self.seek.setRange(0, value)); self.player.durationChanged.connect(self.update_clock)
+        self.player.positionChanged.connect(lambda value: self.seek.setValue(value) if not self.seek.isSliderDown() else None); self.player.positionChanged.connect(self.update_clock)
+        self.current = QLabel(); self.current.setWordWrap(True); result_layout.addWidget(self.current)
         self.load_current()
+
+    def update_clock(self, _value: int = 0) -> None:
+        """Muestra posición y duración informadas por el reproductor."""
+        def fmt(milliseconds: int) -> str:
+            seconds = max(0, milliseconds // 1000)
+            return f'{seconds // 60}:{seconds % 60:02d}'
+        self.clock.setText(f'{fmt(self.player.position())} / {fmt(self.player.duration())}')
 
     def load_current(self):
         """Muestra la locución asociada y advierte cambios posteriores de libreto."""
@@ -87,7 +105,7 @@ class VoiceDialog(QDialog):
     def start_job(self, job):
         """Envía el trabajo por stdin para no exponer el libreto en argumentos."""
         self.job = job; self.result = None; self.error = None; self.cancelling = False; self.buffer = b''
-        self.progress.setRange(0, 0); self.message.setText('Procesando…'); self.cancel_btn.setEnabled(True)
+        self.progress.show(); self.progress.setRange(0, 0); self.message.setText('Procesando…'); self.cancel_btn.setEnabled(True)
         self.process = QProcess(self); self.process.setWorkingDirectory(str(Path(__file__).resolve().parents[2])); self.process.readyReadStandardOutput.connect(self.read_output); self.process.readyReadStandardError.connect(self.read_error); self.process.errorOccurred.connect(self.process_error); self.process.finished.connect(self.process_finished)
         self.process.started.connect(self.send_job)
         program, args = worker_command('tts'); self.process.start(program, args)
@@ -118,7 +136,7 @@ class VoiceDialog(QDialog):
     @Slot(int, QProcess.ExitStatus)
     def process_finished(self, code, status):
         if not self.process: return
-        self.read_output(); self.read_error(); self.progress.setRange(0, 100); self.progress.setValue(0)
+        self.read_output(); self.read_error(); self.progress.setRange(0, 100); self.progress.setValue(0); self.progress.hide()
         if self.cancelling: self.message.setText('Operación cancelada.')
         elif code == 0 and self.result:
             path = self.result['path']; kind = self.job['type']

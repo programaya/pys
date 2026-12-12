@@ -19,37 +19,81 @@ class ScriptDialog(QDialog):
         super().__init__(parent); self.store = store; self.project_id = project_id; self.process = None; self.output_buffer = b''; self.process_error = None; self.result_received = False; self.pending_result = None; self.cancelling = False
         self.setWindowTitle('Transcripción y libreto'); self.resize(1000, 680)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel('Transcripción local en español · el libreto se guarda automáticamente'))
+        title = QLabel('Transcripción y libreto'); title.setObjectName('sectionTitle'); layout.addWidget(title)
         tools = QHBoxLayout(); layout.addLayout(tools)
         self.models = QComboBox()
         for name, size in [('tiny', '≈ 80 MB'), ('base', '≈ 150 MB'), ('small', '≈ 500 MB'), ('medium', '≈ 1,5 GB')]: self.models.addItem(f'{name} ({size})', name)
         tools.addWidget(QLabel('Modelo:')); tools.addWidget(self.models)
-        self.start_button = QPushButton('Transcribir video'); self.start_button.clicked.connect(self.start); tools.addWidget(self.start_button)
+        self.start_button = QPushButton('Transcribir video'); self.start_button.setProperty('role', 'primary'); self.start_button.clicked.connect(self.start); tools.addWidget(self.start_button)
         self.cancel_button = QPushButton('Cancelar transcripción'); self.cancel_button.setEnabled(False); self.cancel_button.clicked.connect(self.cancel); tools.addWidget(self.cancel_button)
-        self.progress = QProgressBar(); self.progress.setValue(0); layout.addWidget(self.progress)
+        self.progress = QProgressBar(); self.progress.setValue(0); self.progress.hide(); layout.addWidget(self.progress)
         self.message = QLabel('La primera ejecución puede requerir descargar el modelo.'); layout.addWidget(self.message)
         split = QSplitter(); layout.addWidget(split, 1)
-        left = QWidget(); lv = QVBoxLayout(left); lv.addWidget(QLabel('Transcripción original (solo lectura)')); self.original = QTextEdit(); self.original.setReadOnly(True); lv.addWidget(self.original); split.addWidget(left)
-        right = QWidget(); rv = QVBoxLayout(right); rv.addWidget(QLabel('Libreto definitivo')); self.script = SpellTextEdit(); rv.addWidget(self.script); split.addWidget(right)
-        self.spell_status = QLabel('Ortografía: español de Argentina; clic derecho para sugerencias.' if self.script.checker else 'Ortografía no disponible: falta Hunspell o el diccionario es_AR.')
-        rv.addWidget(self.spell_status)
+        left = QWidget(); left.setObjectName('editorPanel'); lv = QVBoxLayout(left)
+        original_title = QLabel('Transcripción original'); original_title.setObjectName('editorTitle'); lv.addWidget(original_title)
+        original_note = QLabel('Solo lectura · texto reconocido del video'); original_note.setWordWrap(True); lv.addWidget(original_note)
+        self.original = QTextEdit(); self.original.setReadOnly(True); lv.addWidget(self.original, 1)
+        copy_button = QPushButton('Copiar al libreto'); copy_button.setToolTip('Copia la transcripción al libreto, después de confirmar.'); copy_button.clicked.connect(self.copy_transcript); lv.addWidget(copy_button); split.addWidget(left)
+        right = QWidget(); right.setObjectName('editorPanel'); rv = QVBoxLayout(right)
+        script_title = QLabel('Libreto definitivo'); script_title.setObjectName('editorTitle'); rv.addWidget(script_title)
         script_tools = QHBoxLayout(); rv.addLayout(script_tools)
         for title, fn in [('Agregar escena', self.add_scene), ('Agregar pausa', self.add_pause), ('Mejorar libreto…', self.improve_script)]:
             button = QPushButton(title); button.clicked.connect(fn); script_tools.addWidget(button)
-        actions = QHBoxLayout(); layout.addLayout(actions)
-        for title, fn in [('Copiar transcripción al libreto', self.copy_transcript), ('Importar TXT', self.import_txt), ('Exportar TXT', self.export_txt)]:
+        self.script = SpellTextEdit(); self.script.setPlaceholderText('Escribí tu libreto o copiá la transcripción para comenzar.'); rv.addWidget(self.script, 1); split.addWidget(right)
+        split.setStretchFactor(0, 35); split.setStretchFactor(1, 65); split.setSizes([350, 650])
+        self.spell_status = QLabel('Ortografía: español de Argentina; clic derecho para sugerencias.' if self.script.checker else 'Ortografía no disponible: falta Hunspell o el diccionario es_AR.')
+        rv.addWidget(self.spell_status)
+        actions = QHBoxLayout(); rv.addLayout(actions)
+        for title, fn in [('Importar TXT', self.import_txt), ('Exportar TXT', self.export_txt), ('Guardar versión', self.save_version), ('Ver versiones', self.show_versions)]:
             button = QPushButton(title); button.clicked.connect(fn); actions.addWidget(button)
-        self.estimate = QLabel(); layout.addWidget(self.estimate)
+        actions.addStretch(); self.save_status = QLabel(''); actions.addWidget(self.save_status)
+        self.estimate = QLabel(); self.estimate.setWordWrap(True); rv.addWidget(self.estimate)
         row = self.store.get(project_id); self.segments = json.loads(row['transcript']); self.render_segments(); self.script.setPlainText(row['script'])
         self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.setInterval(500); self.timer.timeout.connect(self.save_script)
         self.script.textChanged.connect(self.changed); self.changed()
+
+    def save_version(self) -> None:
+        """Conserva una copia explícita del contenido actual del editor."""
+        try:
+            self.store.save_script_version(self.project_id, self.script.toPlainText())
+            self.save_status.setText('Versión guardada')
+        except Exception as exc:
+            QMessageBox.warning(self, 'No se guardó la versión', str(exc))
+
+    def show_versions(self) -> None:
+        """Permite leer una versión y restaurarla conservando el texto actual."""
+        try:
+            versions = self.store.list_script_versions(self.project_id)
+        except Exception as exc:
+            QMessageBox.warning(self, 'No se pudieron leer las versiones', str(exc)); return
+        if not versions:
+            QMessageBox.information(self, 'Versiones del libreto', 'Todavía no guardaste ninguna versión.'); return
+        dialog = QDialog(self); dialog.setWindowTitle('Versiones del libreto'); dialog.resize(650, 450)
+        layout = QVBoxLayout(dialog); selector = QComboBox(); layout.addWidget(selector)
+        for version in versions:
+            selector.addItem(f"Versión {version['id']} · {version['created']} UTC", version['id'])
+        text = QTextEdit(); text.setReadOnly(True); layout.addWidget(text)
+        selector.currentIndexChanged.connect(lambda index: text.setPlainText(versions[index]['text']))
+        text.setPlainText(versions[0]['text'])
+        restore = QPushButton('Restaurar esta versión'); layout.addWidget(restore)
+        def apply_version() -> None:
+            current = self.script.toPlainText()
+            if current.strip():
+                try: self.store.save_script_version(self.project_id, current)
+                except Exception as exc:
+                    QMessageBox.warning(dialog, 'No se restauró', f'No se pudo conservar el texto actual: {exc}'); return
+            self.script.setPlainText(versions[selector.currentIndex()]['text'])
+            dialog.accept()
+        restore.clicked.connect(apply_version)
+        close = QPushButton('Cerrar'); close.clicked.connect(dialog.reject); layout.addWidget(close)
+        dialog.exec()
 
     def render_segments(self):
         """Muestra cada segmento sin alterar el texto reconocido."""
         self.original.setPlainText('\n'.join(f"[{s['start']:.2f} – {s['end']:.2f}] {s['text']}" for s in self.segments))
     def changed(self):
         """Actualiza la estimación y programa el guardado del libreto."""
-        words, seconds = estimate(self.script.toPlainText()); self.estimate.setText(f'{words} palabras · duración estimada: {seconds / 60:.1f} min, incluidas las pausas (130 palabras/min)'); self.timer.start()
+        words, seconds = estimate(self.script.toPlainText()); self.estimate.setText(f'{words} palabras · duración estimada: {seconds / 60:.1f} min, incluidas las pausas (130 palabras/min)'); self.save_status.setText('Cambios sin guardar'); self.timer.start()
     def add_scene(self):
         """Inserta un encabezado editable que identifica una nueva escena."""
         title, ok = QInputDialog.getText(self, 'Nueva escena', 'Nombre de la escena:')
@@ -73,8 +117,8 @@ class ScriptDialog(QDialog):
             self.script.setPlainText(dialog.accepted_text)
     def save_script(self):
         """Guarda el libreto en SQLite; la transcripción permanece independiente."""
-        try: self.store.update(self.project_id, script=self.script.toPlainText())
-        except Exception as exc: logging.exception('Error al guardar libreto'); QMessageBox.warning(self, 'Error al guardar', str(exc))
+        try: self.store.update(self.project_id, script=self.script.toPlainText()); self.save_status.setText('Guardado')
+        except Exception as exc: self.save_status.setText('Error al guardar'); logging.exception('Error al guardar libreto'); QMessageBox.warning(self, 'Error al guardar', str(exc))
     def start(self):
         """Solicita consentimiento antes de permitir descarga y lanza el trabajo."""
         row = self.store.get(self.project_id)
@@ -85,7 +129,7 @@ class ScriptDialog(QDialog):
         choice = QMessageBox(self); choice.setWindowTitle('Modelo de transcripción'); choice.setText(f"Modelo {self.models.currentText()}. Si no está en caché, ¿permitís descargarlo de Hugging Face? La transcripción se realiza localmente; el video no se envía.")
         download = choice.addButton('Permitir descarga', QMessageBox.ButtonRole.YesRole); local = choice.addButton('Solo modelo descargado', QMessageBox.ButtonRole.NoRole); choice.addButton('Cancelar', QMessageBox.ButtonRole.RejectRole); choice.exec()
         if choice.clickedButton() not in (download, local): return
-        self.progress.setRange(0, 0); self.message.setText('Iniciando el proceso de transcripción…'); self.start_button.setEnabled(False); self.cancel_button.setEnabled(True)
+        self.progress.show(); self.progress.setRange(0, 0); self.message.setText('Iniciando el proceso de transcripción…'); self.start_button.setEnabled(False); self.cancel_button.setEnabled(True)
         self.output_buffer = b''; self.process_error = None; self.result_received = False; self.pending_result = None; self.cancelling = False
         self.process = QProcess(self)
         self.process.setWorkingDirectory(str(Path(__file__).resolve().parents[2]))
@@ -137,7 +181,7 @@ class ScriptDialog(QDialog):
         """Finaliza la operación y muestra errores, cancelación o éxito."""
         if self.process is None: return
         self.read_output(); self.read_error()
-        self.progress.setRange(0, 100)
+        self.progress.setRange(0, 100); self.progress.hide()
         if not self.cancelling and self.result_received and exit_code == 0:
             try:
                 self.store.update(self.project_id, transcript=self.pending_result, status='Transcripción realizada')
@@ -180,7 +224,11 @@ class ScriptDialog(QDialog):
             source = self.store.get(self.project_id)['source']
             if source and Path(path).resolve() == Path(source).resolve():
                 QMessageBox.warning(self, 'Error al exportar', 'No se puede sobrescribir el video original.'); return
-            try: Path(path).write_text(self.script.toPlainText(), encoding='utf-8')
+            try:
+                with Path(path).open('x', encoding='utf-8') as output:
+                    output.write(self.script.toPlainText())
+            except FileExistsError:
+                QMessageBox.warning(self, 'Archivo existente', 'Elegí un nombre nuevo para no sobrescribir el archivo existente.')
             except OSError as exc: QMessageBox.warning(self, 'Error al exportar', str(exc))
     def reject(self):
         """Impide que Escape cierre el diálogo mientras el trabajador está activo."""

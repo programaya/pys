@@ -9,7 +9,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtCore import QObject, QThread, QUrl, Qt, Signal, Slot
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
-from PySide6.QtWidgets import (QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QListWidget, QMainWindow, QMessageBox, QPushButton, QScrollArea, QSlider, QSplitter, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDialog, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSlider, QSplitter, QStackedWidget, QTabWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
 from app.services.media import probe, separate
 from app.services.recovery.backups import backup_database, list_projects
 from app.services.diagnostics.checks import report
@@ -19,6 +19,8 @@ from app.ui.voice_dialog import VoiceDialog
 from app.ui.timeline_dialog import TimelineDialog
 from app.ui.export_dialog import ExportDialog
 from app.ui.profiles_dialog import ProfilesDialog
+from app.ui.missing_media_dialog import MissingMediaDialog
+from app.ui.theme import stylesheet
 
 
 class Worker(QObject):
@@ -47,60 +49,89 @@ class Window(QMainWindow):
         self.setWindowTitle('ProgramaYa Studio')
         self.resize(1100, 700)
         self.setAcceptDrops(True)
-        self.setStyleSheet("""
-            QMainWindow, QWidget { background: #f3f6fc; color: #233254; font-size: 18px; }
-            QLabel#brand { color: #273b78; font-size: 24px; font-weight: 800; padding: 8px; }
-            QLabel#notice { color: #526786; padding: 4px 8px; }
-            QPushButton { background: #e2eafb; border: 1px solid #c8d6f3; border-radius: 7px; padding: 8px 12px; color: #273f79; }
-            QPushButton:hover { background: #ccdbfa; border-color: #9fb9ef; }
-            QPushButton:pressed { background: #aec7f5; }
-            QPushButton:disabled { color: #98a6ba; background: #edf0f5; border-color: #e3e8f0; }
-            QListWidget, QTextEdit, QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTableWidget { background: white; border: 1px solid #d0dbed; border-radius: 6px; padding: 3px; selection-background-color: #607fe1; }
-            QTabWidget::pane { border: 1px solid #d4def0; border-radius: 8px; background: #f9fbff; }
-            QTabBar::tab { background: #dce5f7; color: #405987; padding: 11px 14px; margin-right: 4px; border-top-left-radius: 7px; border-top-right-radius: 7px; }
-            QTabBar::tab:selected { background: #526fd0; color: white; font-weight: bold; }
-            QTabBar::tab:hover:!selected { background: #c5d6f6; }
-            QProgressBar { border: 1px solid #cedaf0; border-radius: 5px; text-align: center; background: white; }
-            QProgressBar::chunk { background: #50b9a6; border-radius: 4px; }
-        """)
-        root = QWidget(); self.setCentralWidget(root); outer = QVBoxLayout(root)
-        title = QLabel('✦  ProgramaYa Studio'); title.setObjectName('brand'); outer.addWidget(title)
+        self.setStyleSheet(stylesheet())
+        root = QWidget(); root.setObjectName('workspace'); self.setCentralWidget(root); outer = QVBoxLayout(root)
+        header = QHBoxLayout(); outer.addLayout(header)
+        title = QLabel('ProgramaYa Studio'); title.setObjectName('brand'); header.addWidget(title)
+        header.addStretch()
+        self.sidebar_toggle = QPushButton('Ocultar proyectos'); self.sidebar_toggle.clicked.connect(self.toggle_sidebar); header.addWidget(self.sidebar_toggle)
         self.notice = QLabel('Creá o seleccioná un proyecto y recorré las etapas para crear tu video.'); self.notice.setObjectName('notice'); outer.addWidget(self.notice)
         split = QSplitter(); outer.addWidget(split, 1)
-        left = QWidget(); ll = QVBoxLayout(left); split.addWidget(left)
-        label = QLabel('TUS PROYECTOS'); label.setStyleSheet('font-weight: bold; color: #60729a; padding: 5px'); ll.addWidget(label)
+        self.sidebar = QWidget(); self.sidebar.setMinimumWidth(230); ll = QVBoxLayout(self.sidebar); split.addWidget(self.sidebar)
+        label = QLabel('Mis proyectos'); label.setObjectName('sectionTitle'); ll.addWidget(label)
+        new_button = QPushButton('Nuevo proyecto'); new_button.setProperty('role', 'primary'); new_button.clicked.connect(self.new); ll.addWidget(new_button)
+        self.project_search = QLineEdit(); self.project_search.setPlaceholderText('Buscar proyectos'); self.project_search.setClearButtonEnabled(True); self.project_search.textChanged.connect(self.filter_projects); ll.addWidget(self.project_search)
         self.projects = QListWidget(); self.projects.currentRowChanged.connect(self.select); ll.addWidget(self.projects, 1)
-        for label, fn in [('Nuevo', self.new), ('Renombrar', self.rename), ('Duplicar', self.duplicate), ('Eliminar', self.delete), ('Perfiles de aplicaciones', self.open_profiles), ('Crear copia de seguridad', self.create_backup), ('Recuperar proyecto', self.recover_backup), ('Diagnóstico', self.diagnostics), ('Registros', self.logs)]:
-            b = QPushButton(label); b.clicked.connect(fn); ll.addWidget(b)
+        project_menu = QMenu(self)
+        for text, fn in [('Renombrar', self.rename), ('Duplicar', self.duplicate), ('Eliminar', self.delete), ('Crear copia de seguridad', self.create_backup)]:
+            project_menu.addAction(text, fn)
+        project_actions = QToolButton(); project_actions.setText('Opciones del proyecto'); project_actions.setToolTip('Operaciones para el proyecto seleccionado y copia de seguridad'); project_actions.setMenu(project_menu); project_actions.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup); ll.addWidget(project_actions)
+        tools_menu = QMenu(self)
+        for text, fn in [('Perfiles de aplicaciones', self.open_profiles), ('Recuperar proyecto', self.recover_backup), ('Diagnóstico', self.diagnostics), ('Registros', self.logs)]:
+            tools_menu.addAction(text, fn)
+        tools_button = QToolButton(); tools_button.setText('Herramientas'); tools_button.setMenu(tools_menu); tools_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup); ll.addWidget(tools_button)
         right = QWidget(); rr = QVBoxLayout(right); split.addWidget(right); split.setSizes([235, 1000])
-        self.heading = QLabel('Seleccioná o creá un proyecto'); self.heading.setStyleSheet('font-size: 18px; font-weight: bold; color: #273b78; padding: 5px'); rr.addWidget(self.heading)
+        self.heading = QLabel('Seleccioná o creá un proyecto'); self.heading.setObjectName('sectionTitle'); rr.addWidget(self.heading)
         self.tabs = QTabWidget(); self.tabs.setDocumentMode(True); rr.addWidget(self.tabs, 1)
         self.active_page = None; self.active_index = 0
         imported = QWidget(); imported_layout = QVBoxLayout(imported)
-        intro = QLabel('1  ·  Importá tu grabación y comprobá que se vea y se escuche.'); intro.setWordWrap(True); imported_layout.addWidget(intro)
-        self.video = QVideoWidget(); self.video.setMinimumHeight(200); imported_layout.addWidget(self.video, 1)
+        import_split = QSplitter(); imported_layout.addWidget(import_split, 1)
+        preview_panel = QWidget(); preview_layout = QVBoxLayout(preview_panel); import_split.addWidget(preview_panel)
+        self.preview_stack = QStackedWidget(); self.preview_stack.setMinimumHeight(200); preview_layout.addWidget(self.preview_stack, 1)
+        self.empty_video = QLabel('Importá una grabación para comenzar a crear tu tutorial.'); self.empty_video.setWordWrap(True); self.empty_video.setAlignment(Qt.AlignmentFlag.AlignCenter); self.empty_video.setObjectName('emptyVideo'); self.preview_stack.addWidget(self.empty_video)
+        self.video = QVideoWidget(); self.preview_stack.addWidget(self.video)
         self.player = QMediaPlayer(self); self.audio = QAudioOutput(self); self.player.setAudioOutput(self.audio); self.player.setVideoOutput(self.video)
-        controls = QHBoxLayout(); imported_layout.addLayout(controls)
-        play = QPushButton('▶ / ⏸'); play.clicked.connect(self.toggle); controls.addWidget(play)
+        controls = QHBoxLayout(); preview_layout.addLayout(controls)
+        play = QPushButton('Reproducir / pausar'); play.clicked.connect(self.toggle); controls.addWidget(play)
         self.seek = QSlider(Qt.Orientation.Horizontal); self.seek.sliderMoved.connect(self.player.setPosition); controls.addWidget(self.seek, 1)
         self.clock = QLabel('0:00 / 0:00'); controls.addWidget(self.clock)
         volume = QSlider(Qt.Orientation.Horizontal); volume.setRange(0,100); volume.setValue(70); volume.setMaximumWidth(100); volume.valueChanged.connect(lambda v: self.audio.setVolume(v/100)); controls.addWidget(QLabel('Volumen')); controls.addWidget(volume); self.audio.setVolume(.7)
         self.player.durationChanged.connect(self.duration); self.player.positionChanged.connect(self.position)
         self.player.errorOccurred.connect(lambda error, text: self.error(text) if text else None)
-        choose = QPushButton('Importar video…'); choose.clicked.connect(self.import_video); imported_layout.addWidget(choose)
-        self.folder_button = QPushButton('Abrir carpeta del proyecto'); self.folder_button.clicked.connect(self.open_project_folder); self.folder_button.setVisible(bool(os.environ.get('PROGRAMAYA_PROJECTS_DIR'))); imported_layout.addWidget(self.folder_button)
-        self.info = QTextEdit(); self.info.setReadOnly(True); self.info.setMaximumHeight(145); imported_layout.addWidget(self.info)
+        details = QWidget(); details_layout = QVBoxLayout(details); import_split.addWidget(details)
+        details_title = QLabel('Información del video'); details_title.setObjectName('sectionTitle'); details_layout.addWidget(details_title)
+        self.info = QTextEdit(); self.info.setReadOnly(True); details_layout.addWidget(self.info, 1)
+        choose = QPushButton('Importar video…'); choose.setProperty('role', 'primary'); choose.clicked.connect(self.import_video); details_layout.addWidget(choose)
+        missing = QPushButton('Revisar archivos faltantes…'); missing.clicked.connect(self.open_missing_media); details_layout.addWidget(missing)
+        self.folder_button = QPushButton('Abrir carpeta del proyecto'); self.folder_button.clicked.connect(self.open_project_folder); self.folder_button.setVisible(bool(os.environ.get('PROGRAMAYA_PROJECTS_DIR'))); details_layout.addWidget(self.folder_button)
+        import_split.setSizes([650, 300])
         self.tabs.addTab(imported, '1  Importar')
         separate_page = QWidget(); separate_layout = QVBoxLayout(separate_page)
-        separate_title = QLabel('2  ·  Separar audio y video'); separate_title.setStyleSheet('font-size: 19px; font-weight: bold; color: #273b78'); separate_layout.addWidget(separate_title)
+        separate_title = QLabel('Separar audio y video'); separate_title.setObjectName('sectionTitle'); separate_layout.addWidget(separate_title)
         separate_note = QLabel('Este paso es opcional. Podés guardar el audio en WAV o una copia del video sin sonido. La transcripción también puede usar el video original directamente.'); separate_note.setWordWrap(True); separate_layout.addWidget(separate_note)
+        extraction = QGroupBox('Opciones de extracción'); extraction_layout = QVBoxLayout(extraction); separate_layout.addWidget(extraction)
         for label, audio_only in [('Guardar audio WAV…', True), ('Guardar video sin audio…', False)]:
-            button = QPushButton(label); button.clicked.connect(lambda checked=False, audio=audio_only: self.extract(audio)); separate_layout.addWidget(button)
+            button = QPushButton(label); button.setProperty('role', 'primary' if audio_only else 'secondary'); button.clicked.connect(lambda checked=False, audio=audio_only: self.extract(audio)); extraction_layout.addWidget(button)
         separate_layout.addStretch(); self.tabs.addTab(separate_page, '2  Separar audio')
         for label in ('3  Libreto', '4  Locución', '5  Edición y subtítulos', '6  Exportar'):
             self.tabs.addTab(QWidget(), label)
         self.tabs.currentChanged.connect(self.change_step)
+        navigation = QHBoxLayout(); rr.addLayout(navigation)
+        self.previous_button = QPushButton('Anterior'); self.previous_button.clicked.connect(lambda: self.tabs.setCurrentIndex(self.tabs.currentIndex() - 1)); navigation.addWidget(self.previous_button)
+        self.step_indicator = QLabel(); navigation.addWidget(self.step_indicator); navigation.addStretch()
+        self.next_button = QPushButton('Siguiente'); self.next_button.setProperty('role', 'primary'); self.next_button.clicked.connect(lambda: self.tabs.setCurrentIndex(self.tabs.currentIndex() + 1)); navigation.addWidget(self.next_button)
+        self.tabs.currentChanged.connect(self.update_navigation); self.update_navigation(0)
+        self.statusBar().showMessage('Listo')
         self.refresh()
+
+    def toggle_sidebar(self) -> None:
+        """Pliega o muestra el panel sin alterar la selección del proyecto."""
+        visible = self.sidebar.isHidden()
+        self.sidebar.setVisible(visible)
+        self.sidebar_toggle.setText('Ocultar proyectos' if visible else 'Mostrar proyectos')
+
+    def filter_projects(self, text: str) -> None:
+        """Filtra visualmente sin modificar el orden ni la selección de SQLite."""
+        query = text.strip().casefold()
+        for index, row in enumerate(self.rows):
+            self.projects.item(index).setHidden(query not in f"{row['name']} {row['application']}".casefold())
+
+    def update_navigation(self, index: int) -> None:
+        """Refleja la pestaña realmente activa y los límites de navegación."""
+        index = self.tabs.currentIndex()
+        self.step_indicator.setText(f'Paso {index + 1} de 6')
+        self.previous_button.setEnabled(index > 0)
+        self.next_button.setEnabled(index < 5)
 
     def close_active_page(self):
         """Guarda la etapa abierta y evita abandonar trabajos en curso."""
@@ -135,7 +166,7 @@ class Window(QMainWindow):
             page = cls(self.store, self.row['id'], self.tabs)
             page.setWindowFlags(Qt.WindowType.Widget)
             container = page
-            if index == 4:
+            if index in (3, 4):
                 container = QScrollArea(); container.setWidgetResizable(True); container.setWidget(page)
             self.tabs.removeTab(index); self.tabs.insertTab(index, container, self.step_label(index))
             self.active_page = page
@@ -150,6 +181,7 @@ class Window(QMainWindow):
         self.rows = self.store.list(); self.projects.blockSignals(True); self.projects.clear()
         for row in self.rows:
             self.projects.addItem(f"{row['name']}\n{row['application'] or 'Sin aplicación'} · {row['status']} · {row['modified']}")
+        self.filter_projects(self.project_search.text())
         self.projects.blockSignals(False)
         index = next((i for i, row in enumerate(self.rows) if row['id'] == selected), -1)
         self.projects.setCurrentRow(index)
@@ -166,13 +198,15 @@ class Window(QMainWindow):
             self.active_index = 0; self.tabs.setCurrentIndex(0); self.tabs.blockSignals(False)
         self.player.stop(); self.row = next_row
         if not self.row:
-            self.heading.setText('Seleccioná o creá un proyecto'); self.info.clear(); self.player.setSource(QUrl()); return
+            self.heading.setText('Seleccioná o creá un proyecto'); self.info.clear(); self.empty_video.setText('Importá una grabación para comenzar a crear tu tutorial.'); self.preview_stack.setCurrentWidget(self.empty_video); self.player.setSource(QUrl()); return
         self.heading.setText(self.row['name']); source = self.row['source']
         self.player.setSource(QUrl.fromLocalFile(source) if source else QUrl())
+        self.empty_video.setText('No se encuentra el video. Usá «Revisar archivos faltantes» para localizarlo.' if source and not Path(source).is_file() else 'Importá una grabación para comenzar a crear tu tutorial.')
+        self.preview_stack.setCurrentWidget(self.video if source and Path(source).is_file() else self.empty_video)
         if source:
             info = json.loads(self.row['metadata']); streams = info.get('streams', []); video = next((s for s in streams if s.get('codec_type') == 'video'), {}); audios = [s for s in streams if s.get('codec_type') == 'audio']; fmt = info.get('format', {})
             self.info.setPlainText(f"Archivo: {source}\nTamaño: {int(fmt.get('size', 0))/1048576:.2f} MB · Duración: {float(fmt.get('duration', 0)):.2f} s\nResolución: {video.get('width', '?')} × {video.get('height', '?')} · FPS: {video.get('avg_frame_rate', '?')} · Video: {video.get('codec_name', '?')}\nAudio: {', '.join(a.get('codec_name', '?') for a in audios) or 'sin audio'} · Pistas: {len(audios)}\nImportación: {info.get('imported_at', '—')}")
-        else: self.info.setPlainText('Importá o arrastrá un video para comenzar.')
+        else: self.info.setPlainText('Importá una grabación para comenzar a crear tu tutorial.')
 
     def leave_project(self):
         """Vuelve al inicio antes de cambiar o eliminar el proyecto activo."""
@@ -304,6 +338,15 @@ class Window(QMainWindow):
         if not self.row: self.error('Seleccioná un proyecto.'); return
         ident = self.row['id']; self.player.stop()
         ExportDialog(self.store, ident, self).exec(); self.refresh(ident)
+    def open_missing_media(self) -> None:
+        """Revisa las referencias del proyecto y actualiza la vista al cerrar."""
+        if not self.row:
+            self.error('Seleccioná un proyecto.'); return
+        ident = self.row['id']
+        self.player.stop()
+        MissingMediaDialog(self.store, ident, self).exec()
+        self.refresh(ident)
+
     def open_project_folder(self):
         """Abre el directorio de materiales del proyecto seleccionado."""
         if not self.row: self.error('Seleccioná un proyecto.'); return

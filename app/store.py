@@ -42,7 +42,20 @@ class Store:
             if name not in columns:
                 self.db.execute(f"ALTER TABLE projects ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'")
         self.db.execute("CREATE TABLE IF NOT EXISTS profiles (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, logo TEXT NOT NULL DEFAULT '', position TEXT NOT NULL DEFAULT 'bottom_right', size INTEGER NOT NULL DEFAULT 20, opacity INTEGER NOT NULL DEFAULT 80)")
+        self.db.execute('CREATE TABLE IF NOT EXISTS script_versions (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, text TEXT NOT NULL)')
         self.db.commit()
+
+    def save_script_version(self, project_id: int, text: str) -> int:
+        """Guarda una versión manual sin alterar el libreto actual."""
+        if not text.strip(): raise ValueError('El libreto está vacío.')
+        with self.db:
+            self.get(project_id)
+            return self.db.execute('INSERT INTO script_versions(project_id, text) VALUES (?, ?)', (project_id, text)).lastrowid
+
+    def list_script_versions(self, project_id: int) -> list[sqlite3.Row]:
+        """Devuelve las versiones manuales, de la más reciente a la más antigua."""
+        self.get(project_id)
+        return self.db.execute('SELECT id, created, text FROM script_versions WHERE project_id=? ORDER BY id DESC', (project_id,)).fetchall()
 
     def list_profiles(self) -> list[sqlite3.Row]:
         """Lista perfiles de identidad por nombre."""
@@ -112,16 +125,23 @@ class Store:
             if profile and not self.profile_for(profile['name']):
                 self.db.execute('INSERT INTO profiles(name,logo,position,size,opacity) VALUES (?,?,?,?,?)', tuple(profile[field] for field in ('name','logo','position','size','opacity')))
             ident = self.db.execute(f"INSERT INTO projects ({','.join(FIELDS)}) VALUES ({placeholders})", values).lastrowid
+            for version in project.get('_script_versions', []):
+                if not isinstance(version, dict) or not isinstance(version.get('created'), str) or not isinstance(version.get('text'), str):
+                    raise ValueError('El historial de libreto recuperado no es válido.')
+                self.db.execute('INSERT INTO script_versions(project_id, created, text) VALUES (?, ?, ?)', (ident, version['created'], version['text']))
             project_dir(ident)
             return ident
 
     def delete(self, project_id: int) -> None:
         """Elimina únicamente el registro; no elimina los archivos externos."""
         with self.db:
+            self.db.execute('DELETE FROM script_versions WHERE project_id=?', (project_id,))
             self.db.execute('DELETE FROM projects WHERE id=?', (project_id,))
 
     def duplicate(self, row: sqlite3.Row) -> int:
         """Duplica los metadatos y mantiene la referencia al original."""
         ident = self.create(row['name'] + ' (copia)', row['application'])
         self.update(ident, source=row['source'], metadata=row['metadata'], status=row['status'], transcript=row['transcript'], script=row['script'], narration=row['narration'], timeline=row['timeline'], export_result=row['export_result'], presentation=row['presentation'])
+        with self.db:
+            self.db.execute('INSERT INTO script_versions(project_id, created, text) SELECT ?, created, text FROM script_versions WHERE project_id=? ORDER BY id', (ident, row['id']))
         return ident
